@@ -1149,8 +1149,12 @@ async function run() {
       'retry button is not wired to a click handler'
     );
   } else {
-    const retryMonth =
-      '2027-01';
+    const retryMonth = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Bangkok',
+      year: 'numeric',
+      month: '2-digit',
+    }).format(new Date()).slice(0, 7);
+    ui.state.cache = {};
 
     let fetchAttempts = 0;
     let replaceCalls = 0;
