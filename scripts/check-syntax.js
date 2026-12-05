@@ -490,7 +490,7 @@ function checkScheduleLifecycleContracts() {
   });
 }
 
-function checkScheduleMineContracts() {
+function checkScheduleFilterContracts() {
   const calendarFile = 'apps/main/Calendar.gs';
   const calendar = fs.readFileSync(path.join(root, calendarFile), 'utf8');
   const calendarRequired = [
@@ -513,8 +513,13 @@ function checkScheduleMineContracts() {
   const pageFile = 'web/schedule/index.html';
   const page = fs.readFileSync(path.join(root, pageFile), 'utf8');
   const pageRequired = [
-    'id="btnMine"',
-    "btn.setAttribute('aria-pressed', state.mine ? 'true' : 'false')",
+    'id="filterChips"',
+    'id="searchInput"',
+    'data-filter-chip="',
+    `aria-pressed="' + (active ? 'true' : 'false') + '"`,
+    'data-active-filter-bar="true"',
+    'data-clear-filters="true"',
+    'data-empty-filter="true"',
     "names.indexOf(state.viewer) !== -1 || names.indexOf('ทุกคน') !== -1",
     'row.name === state.viewer',
     'function prefetchNeighbors(month)',
@@ -551,23 +556,20 @@ function checkScheduleMonthPickerContracts() {
   const required = [
     'id="btnMonth"',
     'id="monthPicker"',
+    'id="btnToday"',
+    'function syncTodayButton_()',
     "setAttribute('aria-expanded', willOpen ? 'true' : 'false')",
     "$('btnMonth').disabled = loading",
+    "$('btnToday').disabled = loading",
     'function allowedMonths()',
     'for (let d = bounds.back; d <= bounds.fwd; d++)',
     'if (data.viewMonths) state.viewMonths = data.viewMonths',
     'const yearBE = Number(m.slice(0, 4)) + 543',
     "e.target.closest('[data-month]')",
   ];
-  // ปุ่ม "ไปเดือนนี้" ถูกตัดออกโดยเจตนา: หน้าเลื่อนไปวันปัจจุบันเองอยู่แล้ว และป้าย "เดือนนี้"
-  // ในรายการเลือกเดือนก็พากลับมาได้ในแตะเดียว
-  const forbidden = ['btnToday'];
   const missing = required.filter(value => !page.includes(value));
-  const present = forbidden.filter(value => page.includes(value));
-  if (missing.length || present.length) {
-    console.error(pageFile + ' month-picker contract failed' +
-      (missing.length ? '; missing: ' + missing.join(', ') : '') +
-      (present.length ? '; forbidden: ' + present.join(', ') : ''));
+  if (missing.length) {
+    console.error(pageFile + ' month-picker contract failed; missing: ' + missing.join(', '));
     process.exitCode = 1;
   }
 }
@@ -635,7 +637,14 @@ function checkScheduleUxContracts() {
   const required = [
     'id="miniCal"',
     'function renderMiniCalendar(byDate, leavesByDate, dates)',
-    "e.target.closest('[data-scroll]')",
+    'data-mini-cal-toggle="true"',
+    'data-mini-cal-legend="true"',
+    "e.target.closest('[data-mini-cal-toggle]')",
+    "e.target.closest('[data-select-date]')",
+    "e.target.closest('[data-clear-selected-date]')",
+    "e.target.closest('[data-clear-filters]')",
+    'data-swipe-guard="true"',
+    'function shouldIgnoreSwipe_(target)',
     'const SWIPE_MIN_PX = 60;',
     "if ($(forward ? 'btnNext' : 'btnPrev').disabled) return",
   ];
@@ -846,7 +855,7 @@ checkDesignSystemContracts();
 checkLogRetentionContracts();
 checkAdminLogPaginationContracts();
 checkScheduleLifecycleContracts();
-checkScheduleMineContracts();
+checkScheduleFilterContracts();
 checkScheduleMonthPickerContracts();
 checkSchedulePhase1Contracts();
 checkSchedulePhase2Contracts();

@@ -36,66 +36,133 @@
   };
 </script>
 </head>
-<body class="font-sans bg-canvas text-slate-900 text-[15px] leading-relaxed">
+<body class="font-sans bg-canvas text-slate-900 text-[0.9375rem] leading-relaxed min-h-screen">
 
-<div class="max-w-lg mx-auto min-h-screen px-4 pt-6 pb-10">
-
-  <!-- ===== ส่วนหัว ===== -->
-  <header class="text-center mb-5">
-    <img src="../liff-form/logo.png" alt="ตราสัญลักษณ์สำนักงานสาธารณสุขอำเภอสอง"
-         class="w-14 h-14 mx-auto mb-2 object-contain"
-         onerror="this.style.display='none'; document.getElementById('logoFallback').style.display='flex';">
-    <div id="logoFallback" style="display:none"
-         class="w-14 h-14 rounded-full bg-primary text-white items-center justify-center mx-auto mb-2 shadow-sm">
-      <span class="text-sm font-bold tracking-wide">สสอ.</span>
+<!-- ===== ส่วนหัวแบบกระชับ (สีแบรนด์ #0F6E56) ===== -->
+<header class="bg-brand text-white shadow-sm">
+  <div class="max-w-lg md:max-w-xl lg:max-w-5xl mx-auto px-4 py-2.5 flex flex-wrap items-center justify-between gap-x-2.5 gap-y-2">
+    <div class="flex items-center gap-2.5 min-w-0">
+      <img src="../liff-form/logo.png" alt="ตราสัญลักษณ์สำนักงานสาธารณสุขอำเภอสอง"
+           class="w-[36px] h-[36px] rounded-full bg-white/95 p-0.5 object-contain shrink-0"
+           onerror="this.style.display='none'; document.getElementById('logoFallback').style.display='flex';">
+      <div id="logoFallback" style="display:none"
+           class="min-w-[36px] min-h-[36px] px-1.5 rounded-full bg-white/15 border border-white/25 text-white items-center justify-center shrink-0">
+        <span class="text-xs font-bold tracking-wide">สสอ.</span>
+      </div>
+      <div class="min-w-0">
+        <h1 class="text-base font-bold leading-tight truncate">ตารางงาน</h1>
+        <p class="text-[0.8125rem] text-white/80 leading-tight truncate">สสอ.สอง แพร่</p>
+      </div>
     </div>
-    <h1 class="text-lg font-bold">ตารางงาน</h1>
-    <p class="text-sm text-slate-500 mt-0.5">สำนักงานสาธารณสุขอำเภอสอง จังหวัดแพร่</p>
-    <p id="modeBadge" class="inline-block mt-2 px-2.5 py-1 rounded-full text-xs font-semibold bg-slate-100 text-slate-600">กำลังเปิด…</p>
-  </header>
-
-  <!-- แถบเชิญเจ้าหน้าที่ล็อกอิน (โชว์เฉพาะมุมมองทั่วไปที่มี LIFF ให้ใช้) -->
-  <div id="loginCta" class="ui-alert ui-alert-info hidden mb-4">
-    <p class="text-sky-800">เจ้าหน้าที่ที่เข้าสู่ระบบด้วย LINE จะเห็นผู้รับผิดชอบ รายละเอียด และผู้ลาเพิ่มเติม</p>
-    <button id="btnLogin" type="button" class="ui-btn-primary mt-2 w-full sm:w-auto">เข้าสู่ระบบด้วย LINE</button>
-  </div>
-
-  <!-- ===== เลือกเดือน ===== -->
-  <nav class="ui-card flex items-center justify-between px-3 py-2.5 mb-4" aria-label="เลือกเดือน">
-    <button id="btnPrev" type="button" aria-label="เดือนก่อนหน้า" class="w-11 h-11 rounded-full hover:bg-slate-100 text-slate-600 text-lg font-bold disabled:opacity-30 disabled:hover:bg-transparent focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand">‹</button>
-    <div class="relative flex items-center">
-      <button id="btnMonth" type="button" aria-haspopup="true" aria-expanded="false"
-              class="rounded-control px-2 py-1 font-bold focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand">
-        <span id="monthLabel">—</span> <span aria-hidden="true" class="text-slate-400 text-xs">▾</span>
-      </button>
+    <div class="flex items-center gap-1.5 min-w-0 max-w-full">
+      <span id="modeBadge" role="status" aria-live="polite" data-mode="loading" aria-busy="false"
+            class="inline-flex items-center gap-1.5 min-w-0 max-w-[11rem] sm:max-w-[16rem] rounded-full border border-white/25 bg-white/15 px-2.5 py-1 text-xs font-semibold text-white">
+        <span id="modeBadgeDot" class="hidden w-2 h-2 rounded-full bg-emerald-200 animate-pulse motion-reduce:animate-none shrink-0" aria-hidden="true"></span>
+        <span id="modeBadgeText" class="truncate">กำลังเปิด…</span>
+      </span>
       <button id="btnRefresh" type="button" aria-label="รีเฟรชตารางงาน"
-              class="w-11 h-11 rounded-full hover:bg-slate-100 text-slate-500 text-lg font-bold disabled:opacity-30 disabled:hover:bg-transparent focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand">⟳</button>
-      <!-- รายการเดือนที่ระบบให้ดู: ย้อน 1 ถึงล่วงหน้า 6 เดือน (เจ้าหน้าที่ ±12) ตามวงที่เซิร์ฟเวอร์ส่งมา -->
-      <div id="monthPicker" class="hidden absolute left-1/2 -translate-x-1/2 top-full mt-2 z-20 w-60 max-h-[60vh] overflow-y-auto ui-card p-1.5" aria-label="เลือกเดือน"></div>
+              class="inline-flex items-center justify-center shrink-0 w-11 h-11 min-w-[44px] min-h-[44px] max-w-[52px] max-h-[52px] rounded-full text-white/90 hover:bg-white/15 active:bg-white/20 text-lg font-bold transition-colors motion-reduce:transition-none disabled:opacity-40 disabled:hover:bg-transparent focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white">⟳</button>
     </div>
-    <button id="btnNext" type="button" aria-label="เดือนถัดไป" class="w-11 h-11 rounded-full hover:bg-slate-100 text-slate-600 text-lg font-bold disabled:opacity-30 disabled:hover:bg-transparent focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand">›</button>
-  </nav>
-
-  <!-- ===== ปฏิทินย่อของเดือนที่ดู — จุดบอกวันที่มีรายการ แตะวันที่เพื่อเลื่อนลิสต์ไปหา ===== -->
-  <div id="miniCal" class="ui-card p-3 mb-4"></div>
-
-  <!-- ===== กรองงานของฉัน (โชว์เฉพาะโหมดเจ้าหน้าที่ที่รู้ชื่อผู้ดู) ===== -->
-  <div id="mineBar" class="hidden mb-3">
-    <button id="btnMine" type="button" aria-pressed="false" class="ui-btn-soft w-full">เฉพาะงานที่ฉันรับผิดชอบ</button>
   </div>
+</header>
 
-  <!-- ===== รายการ ===== -->
-  <section id="viewList"></section>
+<div class="max-w-lg md:max-w-xl lg:max-w-5xl mx-auto px-4 pt-3 pb-10 lg:pt-5">
 
-  <!-- สถานะกำลังโหลด/ผิดพลาด (ถูกย้ายเข้า viewList ตอน render) -->
-  <div id="viewLoading" class="py-16 text-center text-slate-500">
-    <div class="w-7 h-7 border-[3px] border-primary border-t-transparent rounded-full animate-spin mx-auto mb-3"></div>
-    กำลังโหลดตารางงาน…
-  </div>
-  <div id="viewError" class="hidden py-16 text-center">
-    <div class="text-3xl mb-3">😟</div>
-    <p id="errorMessage" class="text-red-700 font-medium mb-5 px-4"></p>
-    <button id="btnRetry" type="button" class="ui-btn-primary">ลองใหม่</button>
+  <!-- แถบเชิญเจ้าหน้าที่ล็อกอินแบบแถวเดียว (โชว์เฉพาะ Public View ที่มี LIFF ให้ใช้) -->
+  <section id="loginCta" aria-label="เข้าสู่ระบบเจ้าหน้าที่" class="hidden mb-3">
+    <div class="ui-alert ui-alert-info flex flex-wrap items-center justify-between gap-2.5 py-2 text-[0.8125rem]">
+      <p class="min-w-0 flex-1 basis-[9.5rem] leading-snug">เจ้าหน้าที่เข้าสู่ระบบ LINE เพื่อดูผู้รับผิดชอบและผู้ลา</p>
+      <button id="btnLogin" type="button" class="ui-btn-primary shrink-0 px-3 py-2 text-[0.8125rem] whitespace-nowrap">เข้าสู่ระบบ LINE</button>
+    </div>
+  </section>
+
+  <div id="scheduleLayout" class="lg:grid lg:grid-cols-[336px_minmax(0,1fr)] lg:items-start lg:gap-6">
+
+    <aside id="scheduleSidebar" class="lg:sticky lg:top-4 space-y-3 mb-4 lg:mb-0">
+      <!-- ===== เลือกเดือน ===== -->
+      <nav class="ui-card px-2.5 py-2" aria-label="เลือกเดือน">
+        <div class="flex items-center justify-between gap-1">
+          <button id="btnPrev" type="button" aria-label="เดือนก่อนหน้า" class="w-11 h-11 max-w-[52px] max-h-[52px] shrink-0 rounded-full hover:bg-slate-100 text-slate-600 text-lg font-bold disabled:opacity-30 disabled:hover:bg-transparent focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand">‹</button>
+          <div class="relative flex items-center min-w-0">
+            <button id="btnMonth" type="button" aria-haspopup="true" aria-expanded="false"
+                    class="min-h-11 min-w-0 rounded-control px-2.5 py-2 font-bold focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand">
+              <span id="monthLabel">—</span> <span aria-hidden="true" class="text-slate-400 text-xs">▾</span>
+            </button>
+            <!-- รายการเดือนที่ระบบให้ดู: ย้อน 1 ถึงล่วงหน้า 6 เดือน (เจ้าหน้าที่ ±12) ตามวงที่เซิร์ฟเวอร์ส่งมา -->
+            <div id="monthPicker" class="hidden absolute left-1/2 -translate-x-1/2 top-full mt-2 z-20 w-60 max-w-[calc(100vw-2rem)] max-h-[60vh] overflow-y-auto ui-card p-1.5" aria-label="เลือกเดือน"></div>
+          </div>
+          <button id="btnNext" type="button" aria-label="เดือนถัดไป" class="w-11 h-11 max-w-[52px] max-h-[52px] shrink-0 rounded-full hover:bg-slate-100 text-slate-600 text-lg font-bold disabled:opacity-30 disabled:hover:bg-transparent focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand">›</button>
+        </div>
+        <!-- ปุ่มลัด "กลับไปวันนี้" แสดงเฉพาะเมื่อดูเดือนอื่น หรือเลือกวันที่อื่นที่ไม่ใช่วันนี้ -->
+        <button id="btnToday" type="button" class="hidden mt-2 ui-btn-soft w-full text-[0.8125rem] gap-1.5">
+          <span aria-hidden="true">↩</span><span>กลับไปวันนี้</span>
+        </button>
+      </nav>
+
+      <!-- ===== ปฏิทินย่อของเดือนที่ดู — พับไว้บนมือถือเพื่อให้เห็นงานวันนี้ก่อน กางตลอดบนเดสก์ท็อป ===== -->
+      <div id="miniCal" class="hidden ui-card px-2 py-2 sm:px-3 lg:px-2.5 lg:py-3"></div>
+    </aside>
+
+    <main id="scheduleMain" class="min-w-0">
+      <!-- ===== แถบกรองประเภทและค้นหาในเดือน ===== -->
+      <section id="filterControls" aria-label="ตัวกรองตารางงาน" class="hidden mb-3 space-y-2">
+        <div class="relative">
+          <label for="searchInput" class="sr-only">ค้นหารายการในเดือนนี้</label>
+          <span aria-hidden="true" class="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-sm text-slate-400">🔍</span>
+          <input id="searchInput" type="search" autocomplete="off" inputmode="search"
+                 placeholder="ค้นหางาน หรือสถานที่ในเดือนนี้…"
+                 class="ui-field pl-9 pr-11 text-[0.8125rem] [&::-webkit-search-cancel-button]:appearance-none [&::-webkit-search-decoration]:appearance-none">
+          <button id="btnClearSearch" type="button" aria-label="ล้างคำค้นหา" hidden
+                  class="hidden absolute right-0 top-1/2 -translate-y-1/2 min-w-11 min-h-11 items-center justify-center rounded-control text-slate-400 hover:text-slate-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand">✕</button>
+        </div>
+        <div id="filterChips" role="group" aria-label="กรองตามประเภท" data-swipe-guard="true"
+             class="flex items-center gap-2 overflow-x-auto py-1.5 -my-1 px-1.5 -mx-1.5"></div>
+      </section>
+
+      <!-- ===== รายการ ===== -->
+      <section id="viewList"></section>
+
+      <!-- สถานะกำลังโหลด (3 skeleton cards รองรับ prefers-reduced-motion) และผิดพลาด -->
+      <div id="viewLoading" role="status" aria-live="polite" aria-label="กำลังโหลดตารางงาน" class="space-y-3">
+        <span class="sr-only">กำลังโหลดตารางงาน…</span>
+        <div data-skeleton-card="true" class="ui-card p-4 animate-pulse motion-reduce:animate-none" aria-hidden="true">
+          <div class="flex items-center gap-3 mb-3">
+            <div class="h-5 w-16 rounded-full bg-slate-200"></div>
+            <div class="h-5 w-2/3 rounded bg-slate-200"></div>
+          </div>
+          <div class="space-y-2">
+            <div class="h-3.5 w-1/2 rounded bg-slate-100"></div>
+            <div class="h-3.5 w-1/3 rounded bg-slate-100"></div>
+          </div>
+        </div>
+        <div data-skeleton-card="true" class="ui-card p-4 animate-pulse motion-reduce:animate-none" aria-hidden="true">
+          <div class="flex items-center gap-3 mb-3">
+            <div class="h-5 w-16 rounded-full bg-slate-200"></div>
+            <div class="h-5 w-3/4 rounded bg-slate-200"></div>
+          </div>
+          <div class="space-y-2">
+            <div class="h-3.5 w-2/5 rounded bg-slate-100"></div>
+            <div class="h-3.5 w-1/2 rounded bg-slate-100"></div>
+          </div>
+        </div>
+        <div data-skeleton-card="true" class="ui-card p-4 animate-pulse motion-reduce:animate-none" aria-hidden="true">
+          <div class="flex items-center gap-3 mb-3">
+            <div class="h-5 w-16 rounded-full bg-slate-200"></div>
+            <div class="h-5 w-3/5 rounded bg-slate-200"></div>
+          </div>
+          <div class="space-y-2">
+            <div class="h-3.5 w-1/2 rounded bg-slate-100"></div>
+            <div class="h-3.5 w-1/4 rounded bg-slate-100"></div>
+          </div>
+        </div>
+      </div>
+      <div id="viewError" class="hidden ui-card py-12 px-4 text-center">
+        <div class="text-3xl mb-3" aria-hidden="true">😟</div>
+        <p id="errorMessage" class="text-red-700 font-medium mb-5 px-4"></p>
+        <button id="btnRetry" type="button" class="ui-btn-primary">ลองใหม่</button>
+      </div>
+    </main>
+
   </div>
 
 </div>
@@ -122,9 +189,17 @@
     deadToken: '',    // token ที่เซิร์ฟเวอร์ปฏิเสธไปแล้ว — ห้ามส่งซ้ำจนกว่า liff จะออกค่าใหม่ (ต่างค่า) มา
     full: false,      // โหมดเจ้าหน้าที่ (เห็นครบทุกฟิลด์)
     viewer: '',       // ชื่อต้นของผู้ดูจากเซิร์ฟเวอร์ (เฉพาะโหมดเจ้าหน้าที่) — ใช้กรองงานของตัวเอง
-    mine: false,      // เปิดกรองเฉพาะงานที่ตัวเองรับผิดชอบ (+ใบลาของตัวเอง)
+    category: 'all',  // ตัวกรองประเภท: 'all' | 'tasks' | 'leaves' | 'mine'
+    query: '',        // คำค้นหาในเดือนปัจจุบัน (กรองจากแคชโดยไม่ยิง API เพิ่ม)
     liffReady: false, // มี LIFF แอปของหน้านี้ให้ใช้
+    enriching: false, // กำลังตรวจสิทธิ์และดึงข้อมูล Staff View ในฉากหลัง
+    showPastDays: false, // กางวันที่ผ่านมาในเดือนปัจจุบัน (พับไว้เป็นค่าเริ่มต้น)
+    miniCalOpen: false,  // พับปฏิทินย่อไว้บนมือถือเป็นค่าเริ่มต้นเพื่อให้เห็นงานวันนี้ทันที (บน desktop กางตลอด)
+    selectedDate: '',    // 'yyyy-MM-dd' ที่เลือกจากปฏิทินย่อ (ว่าง = แสดงทั้งเดือน)
+    expandedCards: new Set(), // การ์ดงานที่เปิดดูรายละเอียด/หมายเหตุอยู่
+    currentData: null, // ข้อมูลเดือนล่าสุดที่กำลังแสดง (ใช้ re-render เมื่อสลับพับ/กาง)
   };
+  let enrichmentSeq = 0;
 
   function $(id) { return document.getElementById(id); }
 
@@ -153,9 +228,37 @@
     const [y, m] = month.split('-').map(Number);
     return THAI_MONTHS[m - 1] + ' ' + (y + 543);
   }
+  function dayParts(dateStr) {
+    const parts = String(dateStr || '').split('-').map(Number);
+    const dow = new Date(dateStr + 'T00:00:00Z').getUTCDay();
+    return { dayNum: parts[2] || 0, dow: dow };
+  }
   function dayLabel(dateStr) {
-    const dow = new Date(dateStr + 'T00:00:00').getDay();
+    const dow = new Date(dateStr + 'T00:00:00Z').getUTCDay();
     return 'วัน' + THAI_DAYS[dow] + ' · ' + ThaiDate.format(dateStr);
+  }
+  // แปลงเวลาเริ่มแบบ 24 ชม. ของไทยเป็นนาทีตั้งแต่เที่ยงคืน
+  // ("ทั้งวัน" / ว่าง / 00:00 เดี่ยวที่ไม่มีช่วงจบ → null = งานตลอดวัน; ช่วงเวลาเช่น 00:00–06:00 ถือเป็น Timed Task)
+  function parseStartMinutes_(timeStr) {
+    const text = String(timeStr == null ? '' : timeStr).trim();
+    const match = text.match(/^(\d{1,2}):(\d{2})(?:\b|[^0-9]|$)/);
+    if (!match) return null;
+    const hours = Number(match[1]);
+    const minutes = Number(match[2]);
+    if (hours < 0 || hours > 23 || minutes < 0 || minutes > 59) return null;
+    const total = hours * 60 + minutes;
+    if (total === 0) {
+      return /[–-]\s*\d{1,2}:\d{2}/.test(text) ? 0 : null;
+    }
+    return total;
+  }
+  function compareTasks_(a, b) {
+    const ta = parseStartMinutes_(a && a.time);
+    const tb = parseStartMinutes_(b && b.time);
+    if (ta !== null && tb === null) return -1;
+    if (ta === null && tb !== null) return 1;
+    if (ta !== null && tb !== null && ta !== tb) return ta - tb;
+    return String((a && a.title) || '').localeCompare(String((b && b.title) || ''), 'th');
   }
   function escapeHtml(str) {
     return String(str == null ? '' : str).replace(/[&<>"']/g, c => ({
@@ -360,7 +463,9 @@
   function showStatus(which) {
     $('viewLoading').classList.toggle('hidden', which !== 'loading');
     $('viewError').classList.toggle('hidden', which !== 'error');
-    // ซ่อนรายการเดิมตอนโหลด/ผิดพลาด — กันเนื้อหาเดือนเก่าค้างปนกับสถานะใหม่ให้สับสน
+    // ซ่อนรายการเดิมและแถบตัวกรองตอนโหลด/ผิดพลาด — กันเนื้อหาหรือตัวเลขเดือนเก่าค้างปนกับสถานะใหม่
+    $('filterControls').classList.toggle('hidden', which !== 'none');
+    $('miniCal').classList.toggle('hidden', which !== 'none');
     $('viewList').classList.toggle('hidden', which !== 'none');
     if (which === 'none') $('viewList').innerHTML = '';
   }
@@ -380,179 +485,738 @@
     $('btnNext').disabled = loading || atNewest;
     $('btnMonth').disabled = loading;
     $('btnRefresh').disabled = loading;
+    $('btnToday').disabled = loading;
+    if ($('searchInput')) $('searchInput').disabled = loading;
   }
 
-  // การ์ดผู้ลา (มุมมองเจ้าหน้าที่เท่านั้น) — โทนอำพันแยกจากการ์ดงานทันทีที่เห็น
-  // รูปแบบเดียวกับ itemCard: หัวเรื่อง + แถวย่อย (ช่วงวันที่ของใบหลายวัน / ครึ่งวัน)
-  function leaveCard(row) {
-    const rows = [];
-    if (row.range) rows.push(['ช่วงวันที่', row.range]); // ลาหลายวัน — บอกช่วงเต็มของใบนี้ทุกวันที่คร่อม
-    if (row.period) rows.push(['ช่วงวัน', row.period]);
-    const subRows = rows.map(r =>
-      '<div class="flex items-baseline gap-2 mt-1"><span class="text-xs font-semibold text-amber-700 shrink-0">' +
-      escapeHtml(r[0]) + ':</span><span class="text-xs text-amber-800 min-w-0">' + escapeHtml(r[1]) + '</span></div>'
-    ).join('');
+  // ปุ่มลัด "กลับไปวันนี้" แสดงเฉพาะเมื่อดูเดือนอื่น หรือเลือกวันอื่นที่ไม่ใช่วันนี้
+  function syncTodayButton_() {
+    const todayDate = state.today || todayStr();
+    const isCurrentMonth = !!(state.month && state.month === todayDate.slice(0, 7));
+    const hasNonTodaySelection = !!(state.selectedDate && state.selectedDate !== todayDate);
+    const showToday = !!state.month && (!isCurrentMonth || hasNonTodaySelection);
+    $('btnToday').classList.toggle('hidden', !showToday);
+  }
+
+  const DAY_SECTION_STYLES = {
+    today: {
+      section: 'mb-5 rounded-card border border-brand/25 bg-brand-soft/35 p-3.5 sm:p-4',
+      badge: 'bg-brand text-white',
+      title: 'text-brand-strong',
+    },
+    past: {
+      section: 'mb-4 opacity-75',
+      badge: 'bg-slate-200 text-slate-600',
+      title: 'text-slate-500',
+    },
+    upcoming: {
+      section: 'mb-5',
+      badge: 'bg-slate-800 text-white',
+      title: 'text-slate-800',
+    },
+  };
+
+  // บล็อกผู้ลารวมรายวัน (Staff View เท่านั้น) — รวมทุกคนที่ลาวันเดียวกันไว้ในการ์ดโทนอำพันเดียว
+  function leavesGroupCard(dayLeaves) {
+    if (!state.full || !dayLeaves || !dayLeaves.length) return '';
+    const sorted = dayLeaves.slice().sort((a, b) =>
+      String((a && a.name) || '').localeCompare(String((b && b.name) || ''), 'th')
+    );
+    const itemsHtml = sorted.map(row => {
+      const isSelf = !!(state.viewer && row.name === state.viewer);
+      const metaParts = [];
+      if (row.period) metaParts.push(escapeHtml(row.period));
+      if (row.range) metaParts.push('ต่อเนื่อง · ' + escapeHtml(row.range));
+      return (
+        '<li class="py-1.5 first:pt-1 last:pb-0 flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">' +
+          '<div class="flex flex-wrap items-center gap-1.5 min-w-0">' +
+            '<span class="text-[0.8125rem] font-bold text-slate-900">' + escapeHtml(row.name) + '</span>' +
+            (isSelf ? '<span class="rounded-full bg-brand-soft px-2 py-0.5 text-xs font-semibold text-brand-strong">ฉัน</span>' : '') +
+            '<span class="ui-badge ui-badge-warning py-0.5">' + escapeHtml(row.type) + '</span>' +
+          '</div>' +
+          (metaParts.length
+            ? '<span class="text-[0.8125rem] text-warning">' + metaParts.join(' · ') + '</span>'
+            : '') +
+        '</li>'
+      );
+    }).join('');
     return (
-      '<div class="ui-card border-amber-200 bg-warning-soft p-4 mt-2">' +
-        '<div class="flex items-baseline gap-2">' +
-          '<span class="text-xs font-bold text-amber-700 shrink-0">🏖️ ลา</span>' +
-          '<span class="text-sm font-bold text-slate-800 min-w-0">' + escapeHtml(row.name) + ' — ' + escapeHtml(row.type) + '</span>' +
-        '</div>' + subRows +
+      '<div data-entry-type="leaves-group" class="ui-card border-amber-200 border-l-4 border-l-amber-500 bg-warning-soft p-3.5 mt-2.5">' +
+        '<div class="flex items-center justify-between gap-2 pb-1.5 border-b border-amber-200/70">' +
+          '<span class="text-[0.8125rem] font-bold text-amber-900">🏖️ ผู้ลาอนุมัติแล้ว</span>' +
+          '<span class="ui-badge ui-badge-warning py-0.5">' + sorted.length + ' คน</span>' +
+        '</div>' +
+        '<ul class="divide-y divide-amber-200/60 mt-1">' + itemsHtml + '</ul>' +
       '</div>'
     );
   }
 
-  function itemCard(item) {
-    if (item.isBirthday) {
-      return (
-        '<div class="ui-card border-pink-200 bg-pink-50 p-4 mt-2">' +
-          '<div class="flex items-baseline gap-2">' +
-            '<span class="text-xs font-bold text-pink-500 shrink-0">🎉</span>' +
-            '<span class="text-sm font-bold text-slate-800 min-w-0">' + escapeHtml(item.title) + '</span>' +
+  // แบนเนอร์วันเกิดบุคลากรแบบกะทัดรัด (Staff View เท่านั้น)
+  function birthdayBanner(item) {
+    if (!state.full || !item) return '';
+    return (
+      '<div data-entry-type="birthday" class="mt-2 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 rounded-control border border-pink-200 bg-pink-50 px-3 py-2 text-[0.8125rem]">' +
+        '<div class="flex items-center gap-2 min-w-0">' +
+          '<span aria-hidden="true" class="shrink-0">🎉</span>' +
+          '<span class="font-semibold text-pink-900 min-w-0">' + escapeHtml(item.title) + '</span>' +
+        '</div>' +
+        (item.details ? '<span class="text-[0.8125rem] font-medium text-pink-700">' + escapeHtml(item.details) + '</span>' : '') +
+      '</div>'
+    );
+  }
+
+  function dayHeader(dateStr, counts, variant) {
+    const info = dayParts(dateStr);
+    const style = DAY_SECTION_STYLES[variant] || DAY_SECTION_STYLES.upcoming;
+    const isToday = variant === 'today';
+    const summaryParts = [];
+    if (counts.tasks > 0) summaryParts.push(counts.tasks + ' งาน');
+    if (state.full && counts.leaves > 0) summaryParts.push(counts.leaves + ' ลา');
+    if (state.full && counts.birthdays > 0) summaryParts.push(counts.birthdays + ' วันเกิด');
+    return (
+      '<div class="flex items-center gap-2.5 mb-2">' +
+        '<div data-date-badge="true" aria-hidden="true" class="flex flex-col items-center justify-center w-11 h-11 rounded-control shrink-0 leading-none ' + style.badge + '">' +
+          '<span class="text-[0.625rem] font-semibold opacity-85">' + THAI_DAYS_SHORT[info.dow] + '</span>' +
+          '<span class="text-base font-bold mt-0.5 tabular-nums">' + info.dayNum + '</span>' +
+        '</div>' +
+        '<div class="min-w-0 flex-1">' +
+          '<div class="flex flex-wrap items-center gap-2">' +
+            '<h2 class="text-sm font-bold leading-snug ' + style.title + '">' + escapeHtml(dayLabel(dateStr)) + '</h2>' +
+            (isToday ? '<span class="px-2 py-0.5 rounded-full bg-brand text-white text-xs font-bold">วันนี้</span>' : '') +
           '</div>' +
-          (state.full && item.details ? '<div class="mt-1 text-xs font-medium text-pink-700">' + escapeHtml(item.details) + '</div>' : '') +
+          (summaryParts.length
+            ? '<p data-day-summary="true" class="text-[0.8125rem] text-text-muted mt-0.5">' + escapeHtml(summaryParts.join(' · ')) + '</p>'
+            : '') +
+        '</div>' +
+      '</div>'
+    );
+  }
+
+  function itemCard(item, cardKey) {
+    const rawTime = String(item.time == null ? '' : item.time).trim();
+    const isTimed = parseStartMinutes_(rawTime) !== null;
+    const onLeaveList = (state.full && Array.isArray(item.assigneesOnLeave))
+      ? item.assigneesOnLeave.map(s => String(s || '').trim()).filter(Boolean)
+      : [];
+    const onLeaveSet = new Set(onLeaveList);
+    const accentClass = onLeaveList.length
+      ? 'border-l-amber-500'
+      : (isTimed ? 'border-l-brand' : 'border-l-slate-300');
+
+    const timePill = isTimed
+      ? '<span data-time-badge="timed" class="ui-badge border-brand/20 bg-brand-soft py-0.5 font-bold text-brand-strong gap-1 tabular-nums">' +
+          '<span aria-hidden="true">🕒</span><span>' + escapeHtml(rawTime) + '</span>' +
+        '</span>'
+      : '<span data-time-badge="all-day" class="ui-badge ui-badge-neutral py-0.5">ทั้งวัน</span>';
+
+    const rangeText = String(item.range || '').trim();
+    const rangePill = rangeText
+      ? '<span data-multiday-pill="true" class="ui-badge ui-badge-info py-0.5">ต่อเนื่อง · ' +
+          escapeHtml(rangeText) + '</span>'
+      : '';
+
+    const locationText = String(item.location || '').trim();
+    const locationRow = locationText
+      ? '<div data-task-location="true" class="mt-1.5 flex items-start gap-1.5 text-[0.8125rem] text-slate-600">' +
+          '<span aria-hidden="true" class="shrink-0">📍</span>' +
+          '<span class="min-w-0 leading-snug">' + escapeHtml(locationText) + '</span>' +
         '</div>'
-      );
+      : '';
+
+    const assigneeNames = state.full
+      ? String(item.assignees || '').split(',').map(s => s.trim()).filter(Boolean)
+      : [];
+    const assigneeChips = assigneeNames.length
+      ? '<div data-assignee-list="true" class="mt-2 flex flex-wrap items-center gap-1.5">' +
+          assigneeNames.map(name => {
+            const isOnLeave = onLeaveSet.has(name);
+            const isSelf = !!(state.viewer && name === state.viewer);
+            const chipType = isOnLeave ? 'on-leave' : (isSelf ? 'self' : 'member');
+            const chipClass = isOnLeave
+              ? 'border-amber-300 bg-amber-100 text-amber-900 font-semibold'
+              : (isSelf
+                ? 'border-brand/30 bg-brand-soft text-brand-strong font-semibold'
+                : 'border-slate-200 bg-slate-100 text-slate-700');
+            const suffix = isOnLeave && isSelf
+              ? ' · ฉัน · ลา'
+              : (isOnLeave ? ' · ลา' : (isSelf ? ' · ฉัน' : ''));
+            return (
+              '<span data-assignee-chip="' + chipType + '"' +
+                (isSelf ? ' data-assignee-self="true"' : '') +
+                (isOnLeave ? ' data-assignee-on-leave="true"' : '') +
+                ' class="inline-flex items-center rounded-full border px-2.5 py-0.5 text-[0.8125rem] leading-snug ' + chipClass + '">' +
+                escapeHtml(name) + escapeHtml(suffix) +
+              '</span>'
+            );
+          }).join('') +
+        '</div>'
+      : '';
+
+    // ผู้รับผิดชอบกำลังลา — แบนเนอร์เตือนเด่นโทนอำพัน (เฉพาะ Staff View)
+    const conflictBanner = onLeaveList.length
+      ? '<div data-conflict-banner="true" class="ui-alert ui-alert-warning mt-2.5 flex items-start gap-2 px-3 py-2 text-[0.8125rem]">' +
+          '<span aria-hidden="true" class="shrink-0">⚠️</span>' +
+          '<div class="min-w-0 leading-snug"><span class="font-bold">ผู้รับผิดชอบกำลังลา:</span> <span>' +
+            escapeHtml(onLeaveList.join(', ')) + '</span></div>' +
+        '</div>'
+      : '';
+
+    const details = state.full ? String(item.details || '').trim() : '';
+    const notes = state.full ? String(item.notes || '').trim() : '';
+    let accordionHtml = '';
+    if (details || notes) {
+      const safeKey = String(cardKey || 'card').replace(/[^a-zA-Z0-9_-]/g, '-');
+      const btnId = 'acc-btn-' + safeKey;
+      const panelId = 'acc-panel-' + safeKey;
+      const isOpen = state.expandedCards.has(safeKey);
+      const subjectLabel = (details && notes)
+        ? 'รายละเอียดและหมายเหตุ'
+        : (details ? 'รายละเอียด' : 'หมายเหตุ');
+      const toggleLabel = (isOpen ? 'ซ่อน' : 'ดู') + subjectLabel;
+      accordionHtml =
+        '<div class="mt-2">' +
+          '<button id="' + btnId + '" type="button" data-accordion-toggle="' + safeKey + '" aria-expanded="' + (isOpen ? 'true' : 'false') + '" aria-controls="' + panelId + '" ' +
+                  'class="-mx-1 inline-flex min-h-11 items-center gap-1.5 rounded-control px-2.5 py-2 text-[0.8125rem] font-semibold text-brand hover:bg-brand-soft/60 transition-colors motion-reduce:transition-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand">' +
+            '<span>' + toggleLabel + '</span>' +
+            '<span aria-hidden="true" class="text-xs">' + (isOpen ? '▴' : '▾') + '</span>' +
+          '</button>' +
+          '<div id="' + panelId + '" data-accordion-panel="' + safeKey + '" class="mt-1 rounded-control border border-slate-200 bg-surface-subtle px-3 py-2.5 text-[0.8125rem] text-slate-700 space-y-1.5' + (isOpen ? '' : ' hidden') + '"' + (isOpen ? '' : ' hidden') + '>' +
+            (details ? '<div class="leading-relaxed"><span class="font-semibold text-slate-600">รายละเอียด:</span> ' + escapeHtml(details) + '</div>' : '') +
+            (notes ? '<div class="leading-relaxed"><span class="font-semibold text-slate-600">หมายเหตุ:</span> ' + escapeHtml(notes) + '</div>' : '') +
+          '</div>' +
+        '</div>';
     }
 
-    const rows = [];
-    if (item.range) rows.push(['ช่วงวันที่', item.range]); // งานหลายวัน — บอกช่วงเต็มของรายการนี้
-    if (state.full && item.assignees) rows.push(['ผู้รับผิดชอบ', item.assignees]);
-    if (item.location) rows.push(['สถานที่', item.location]);
-    if (state.full && item.details) rows.push(['รายละเอียด', item.details]);
-    if (state.full && item.notes) rows.push(['หมายเหตุ', item.notes]);
-    const subRows = rows.map(r =>
-      '<div class="flex items-baseline gap-2 mt-1"><span class="text-xs font-semibold text-slate-500 shrink-0">' +
-      escapeHtml(r[0]) + ':</span><span class="text-xs text-slate-600 min-w-0">' + escapeHtml(r[1]) + '</span></div>'
-    ).join('');
-    // ผู้รับผิดชอบกำลังลา — แยกบล็อกโทนอำพันให้เห็นเด่นกว่าแถวย่อยปกติ (มีเฉพาะมุมมองเจ้าหน้าที่)
-    const onLeaveNote = (state.full && item.assigneesOnLeave && item.assigneesOnLeave.length)
-      ? '<div class="mt-2 text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">⚠ ผู้รับผิดชอบกำลังลา: ' +
-          escapeHtml(item.assigneesOnLeave.join(', ')) + '</div>'
-      : '';
     return (
-      '<div class="ui-card p-4 mt-2">' +
-        '<div class="flex items-baseline gap-2">' +
-          '<span class="text-xs font-bold text-primary shrink-0">' + escapeHtml(item.time || 'ทั้งวัน') + '</span>' +
-          '<span class="text-sm font-bold text-slate-800 min-w-0">' + escapeHtml(item.title) + '</span>' +
-        '</div>' + subRows + onLeaveNote +
-      '</div>'
+      '<article data-entry-type="task" class="ui-card border-l-4 ' + accentClass + ' p-3.5 sm:p-4 mt-2.5">' +
+        '<div class="flex flex-wrap items-center gap-1.5">' + timePill + rangePill + '</div>' +
+        '<h3 class="mt-2 text-[0.9375rem] font-bold leading-snug text-slate-900">' + escapeHtml(item.title) + '</h3>' +
+        locationRow +
+        assigneeChips +
+        conflictBanner +
+        accordionHtml +
+      '</article>'
     );
   }
 
-  // ปฏิทินย่อของเดือนที่ดู: จุดเขียว = มีงาน / จุดอำพัน = มีผู้ลา (เฉพาะโหมดเจ้าหน้าที่)
-  // วันที่มีรายการเป็นปุ่ม — แตะแล้วเลื่อนลิสต์ไปหา (section รายวันมี id d-YYYY-MM-DD)
+  // ปฏิทินย่อของเดือนที่ดู: จุดเขียว = งานตามตาราง / จุดอำพัน = ผู้ลาอนุมัติแล้ว (เฉพาะ Staff View)
+  // พับไว้บนมือถือหลังแถบสรุปรายเดือน (aria-expanded) และกางค้างบน desktop (lg:block)
   function renderMiniCalendar(byDate, leavesByDate, dates) {
     const [y, m] = state.month.split('-').map(Number);
     const firstDow = new Date(Date.UTC(y, m - 1, 1)).getUTCDay(); // 0 = อาทิตย์ (คอลัมน์แรก)
     const daysInMonth = new Date(Date.UTC(y, m, 0)).getUTCDate();
     const has = {};
+    let totalTasks = 0;
+    let totalLeaves = 0;
     dates.forEach(d => {
-      has[d] = { work: !!(byDate[d] || []).length, leave: !!(leavesByDate[d] || []).length };
+      const workCount = (byDate[d] || []).length;
+      const leaveCount = state.full ? (leavesByDate[d] || []).length : 0;
+      totalTasks += workCount;
+      totalLeaves += leaveCount;
+      has[d] = { work: workCount > 0, leave: leaveCount > 0 };
     });
+    const summaryText = state.full
+      ? (totalTasks + ' งาน · ' + totalLeaves + ' ลา')
+      : (totalTasks + ' งาน');
+    const expanded = !!state.miniCalOpen;
+
     let cells = '';
     for (let i = 0; i < firstDow; i++) cells += '<div aria-hidden="true"></div>';
     for (let d = 1; d <= daysInMonth; d++) {
       const date = state.month + '-' + pad(d);
       const info = has[date];
       const isToday = date === state.today;
-      const num = '<span class="text-[11px] leading-none">' + d + '</span>';
-      const dots = info
-        ? '<span class="flex gap-0.5 justify-center mt-0.5">' +
-            (info.work ? '<span class="w-1 h-1 rounded-full bg-primary"></span>' : '') +
-            (info.leave ? '<span class="w-1 h-1 rounded-full bg-amber-500"></span>' : '') +
+      const isSelected = state.selectedDate === date;
+      const num = '<span class="text-xs leading-none tabular-nums">' + d + '</span>';
+      const workDotClass = isSelected ? 'bg-white' : 'bg-brand';
+      const leaveDotClass = isSelected ? 'bg-amber-300' : 'bg-amber-500';
+      const dots = (info && (info.work || info.leave))
+        ? '<span class="flex gap-0.5 justify-center mt-1">' +
+            (info.work ? '<span class="w-1.5 h-1.5 rounded-full ' + workDotClass + '" aria-hidden="true"></span>' : '') +
+            (info.leave ? '<span class="w-1.5 h-1.5 rounded-full ' + leaveDotClass + '" aria-hidden="true"></span>' : '') +
           '</span>'
-        : '<span class="mt-0.5 block h-1"></span>'; // วันว่างก็เว้นแถวจุดไว้ให้สูงเท่ากัน
-      cells += info
-        ? '<button type="button" data-scroll="' + date + '" aria-label="' + escapeHtml(dayLabel(date)) + ' มีรายการ" ' +
-            'class="flex flex-col items-center justify-center rounded-control h-9 ' +
-              (isToday ? 'bg-brand-soft font-bold text-brand-strong' : 'hover:bg-slate-50') + '">' +
+        : '<span class="mt-1 block h-1.5"></span>'; // วันว่าง/วันเกิดอย่างเดียวก็เว้นแถวจุดไว้ให้สูงเท่ากัน
+      const btnStateClass = isSelected
+        ? 'bg-brand text-white font-bold ring-2 ring-brand/30'
+        : (isToday ? 'bg-brand-soft font-bold text-brand-strong' : 'hover:bg-slate-50 text-slate-800');
+      const ariaLabel = dayLabel(date) + (info ? ' มีรายการ' : '') + (isSelected ? ' กำลังเลือกอยู่' : '');
+      cells += (info || isSelected)
+        ? '<button id="cal-day-' + date + '" type="button" data-select-date="' + date + '" aria-pressed="' + (isSelected ? 'true' : 'false') + '"' +
+            (isSelected ? ' data-selected-date="true"' : '') +
+            ' aria-label="' + escapeHtml(ariaLabel) + '" ' +
+            'class="relative flex flex-col items-center justify-center rounded-control min-h-11 focus-visible:z-10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand ' +
+              btnStateClass + '">' +
             num + dots + '</button>'
-        : '<div class="flex flex-col items-center justify-center h-9 text-slate-300' +
+        : '<div class="flex flex-col items-center justify-center min-h-11 text-slate-300' +
             (isToday ? ' font-bold text-slate-500' : '') + '">' + num + dots + '</div>';
     }
+
+    const legendHtml =
+      '<div data-mini-cal-legend="true" class="mt-2.5 pt-2 border-t border-slate-100 flex flex-wrap items-center gap-x-4 gap-y-1 text-[0.8125rem] text-slate-600">' +
+        '<span data-legend-item="task" class="inline-flex items-center gap-1.5">' +
+          '<span class="w-2 h-2 rounded-full bg-brand shrink-0" aria-hidden="true"></span>' +
+          '<span>งานตามตาราง</span>' +
+        '</span>' +
+        (state.full
+          ? '<span data-legend-item="leave" class="inline-flex items-center gap-1.5">' +
+              '<span class="w-2 h-2 rounded-full bg-amber-500 shrink-0" aria-hidden="true"></span>' +
+              '<span>ผู้ลาอนุมัติแล้ว</span>' +
+            '</span>'
+          : '') +
+      '</div>';
+
     $('miniCal').innerHTML =
-      '<div class="grid grid-cols-7 gap-0.5 text-center text-[10px] font-semibold text-slate-400 mb-1">' +
-        THAI_DAYS_SHORT.map(d => '<div>' + d + '</div>').join('') + '</div>' +
-      '<div class="grid grid-cols-7 gap-0.5">' + cells + '</div>';
+      '<button id="btnMiniCalToggle" type="button" data-mini-cal-toggle="true" aria-expanded="' + (expanded ? 'true' : 'false') + '" aria-controls="miniCalPanel" ' +
+              'class="w-full min-h-11 flex items-center justify-between gap-2 rounded-control px-1.5 py-1 text-left lg:hidden hover:bg-slate-50 transition-colors motion-reduce:transition-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand">' +
+        '<span class="min-w-0 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">' +
+          '<span class="text-sm font-bold text-slate-800">ปฏิทินเดือนนี้</span>' +
+          '<span data-mini-cal-summary="true" class="text-[0.8125rem] font-medium text-text-muted">' + escapeHtml(summaryText) + '</span>' +
+        '</span>' +
+        '<span class="shrink-0 text-[0.8125rem] font-semibold text-brand">' + (expanded ? 'ซ่อนปฏิทิน ▴' : 'ดูปฏิทิน ▾') + '</span>' +
+      '</button>' +
+      '<div class="hidden lg:flex items-center justify-between gap-2 pb-2 mb-2 border-b border-slate-100">' +
+        '<span class="text-sm font-bold text-slate-800">ปฏิทินเดือนนี้</span>' +
+        '<span data-mini-cal-desktop-summary="true" class="text-[0.8125rem] font-medium text-text-muted">' + escapeHtml(summaryText) + '</span>' +
+      '</div>' +
+      '<div id="miniCalPanel" data-mini-cal-panel="true" class="' + (expanded ? 'block' : 'hidden lg:block') + ' mt-2 pt-2 border-t border-slate-100 lg:mt-0 lg:pt-0 lg:border-t-0">' +
+        '<div class="grid grid-cols-7 gap-0 text-center text-xs font-semibold text-slate-400 mb-1">' +
+          THAI_DAYS_SHORT.map(d => '<div>' + d + '</div>').join('') + '</div>' +
+        '<div class="grid grid-cols-7 gap-0">' + cells + '</div>' +
+        legendHtml +
+      '</div>';
+  }
+
+  function renderDaySection(date, bucket, variant, filtering) {
+    const entry = bucket || { tasks: [], leaves: [], birthdays: [] };
+    const sortedTasks = entry.tasks.slice().sort(compareTasks_);
+    const sortedBirthdays = state.full
+      ? entry.birthdays.slice().sort((a, b) =>
+          String((a && a.title) || '').localeCompare(String((b && b.title) || ''), 'th')
+        )
+      : [];
+    const visibleLeaves = state.full ? entry.leaves : [];
+    const counts = {
+      tasks: sortedTasks.length,
+      leaves: visibleLeaves.length,
+      birthdays: sortedBirthdays.length,
+    };
+    const isEmpty = counts.tasks + counts.leaves + counts.birthdays === 0;
+    const style = DAY_SECTION_STYLES[variant] || DAY_SECTION_STYLES.upcoming;
+    const emptyTodayHtml = (variant === 'today' && isEmpty)
+      ? '<div data-empty-today="true" class="ui-empty-state border-brand/20 bg-white/95 py-5 mt-2">' +
+          '<p class="text-sm font-semibold text-slate-800">' +
+            (filtering ? 'วันนี้ไม่มีงานที่คุณรับผิดชอบ' : 'วันนี้ไม่มีงานตามตาราง') +
+          '</p>' +
+          '<p class="text-[0.8125rem] text-text-muted mt-1">' +
+            (filtering
+              ? 'ลองปิดตัวกรองเพื่อดูรายการทั้งหมดของวันนี้'
+              : 'ตารางงานโหลดเรียบร้อยแล้ว ไม่มีรายการที่กำหนดไว้สำหรับวันนี้') +
+          '</p>' +
+        '</div>'
+      : '';
+    return (
+      '<section class="' + style.section + '" id="d-' + date + '" data-day-section="' + variant + '">' +
+        dayHeader(date, counts, variant) +
+        emptyTodayHtml +
+        sortedTasks.map((item, idx) => itemCard(item, date + '-' + idx)).join('') +
+        leavesGroupCard(visibleLeaves) +
+        sortedBirthdays.map(birthdayBanner).join('') +
+      '</section>'
+    );
+  }
+
+  function renderPastDaysDrawer(pastDates, dayBuckets, filtering) {
+    if (!pastDates.length) return '';
+    let entryCount = 0;
+    pastDates.forEach(d => {
+      const b = dayBuckets[d];
+      if (!b) return;
+      entryCount += b.tasks.length;
+      if (state.full) entryCount += b.leaves.length + b.birthdays.length;
+    });
+    const expanded = !!state.showPastDays;
+    const pastSectionsHtml = pastDates.map(date =>
+      renderDaySection(date, dayBuckets[date], 'past', filtering)
+    ).join('');
+    return (
+      '<div class="mb-5" data-past-days-wrapper="true">' +
+        '<button id="btnPastDays" type="button" data-past-toggle="true" aria-expanded="' + (expanded ? 'true' : 'false') + '" aria-controls="pastDaysPanel" ' +
+                'class="w-full min-h-11 flex items-center justify-between gap-3 rounded-control border border-border bg-surface-subtle px-3.5 py-2.5 text-left text-[0.8125rem] font-semibold text-slate-600 hover:bg-slate-100 transition-colors motion-reduce:transition-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand">' +
+          '<span class="min-w-0">วันที่ผ่านมาในเดือนนี้ · ' + pastDates.length + ' วัน · ' + entryCount + ' รายการ</span>' +
+          '<span class="shrink-0 text-[0.8125rem] font-bold text-slate-600">' + (expanded ? 'ซ่อนวันที่ผ่านมา ▴' : 'ดูวันที่ผ่านมา ▾') + '</span>' +
+        '</button>' +
+        '<div id="pastDaysPanel" data-past-days-panel="true" class="mt-3' + (expanded ? '' : ' hidden') + '"' + (expanded ? '' : ' hidden') + '>' +
+          pastSectionsHtml +
+        '</div>' +
+      '</div>'
+    );
+  }
+
+  const CATEGORY_LABELS = {
+    all: 'ทั้งหมด',
+    tasks: 'เฉพาะงาน',
+    leaves: 'เฉพาะผู้ลา',
+    mine: 'งานของฉัน',
+  };
+
+  function computeMonthlyCategoryCounts_(data) {
+    const items = (data && data.items) || [];
+    const leaves = state.full ? ((data && data.leaves) || []) : [];
+    let tasks = 0;
+    let birthdays = 0;
+    let mineTasks = 0;
+    items.forEach(item => {
+      if (!item) return;
+      if (item.isBirthday) {
+        if (state.full) birthdays += 1;
+        return;
+      }
+      tasks += 1;
+      if (state.full && state.viewer && isMine(item)) mineTasks += 1;
+    });
+    const mineLeaves = (state.full && state.viewer)
+      ? leaves.filter(row => row && row.name === state.viewer).length
+      : 0;
+    return {
+      all: tasks + leaves.length + birthdays,
+      tasks: tasks,
+      leaves: leaves.length,
+      mine: mineTasks + mineLeaves,
+    };
+  }
+
+  function renderFilterChips_(data) {
+    const container = $('filterChips');
+    if (!container) return;
+    const counts = computeMonthlyCategoryCounts_(data || state.currentData);
+    const chipKeys = ['all', 'tasks'];
+    if (state.full) {
+      chipKeys.push('leaves');
+      if (state.viewer) chipKeys.push('mine');
+    }
+    container.innerHTML = chipKeys.map(key => {
+      const label = CATEGORY_LABELS[key] || key;
+      const count = counts[key] || 0;
+      const active = state.category === key;
+      const chipClass = active
+        ? 'border-brand bg-brand text-white shadow-xs'
+        : 'border-border bg-white text-slate-700 hover:bg-slate-50';
+      const countClass = active
+        ? 'bg-white/20 text-white'
+        : 'bg-slate-100 text-slate-600';
+      return (
+        '<button id="chip-' + key + '" type="button" data-filter-chip="' + key + '" aria-pressed="' + (active ? 'true' : 'false') + '" ' +
+                'class="inline-flex min-h-11 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3.5 py-2 text-[0.8125rem] font-semibold transition-colors motion-reduce:transition-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand ' + chipClass + '">' +
+          '<span>' + escapeHtml(label) + '</span>' +
+          '<span data-chip-count="' + key + '" class="inline-flex min-w-[1.25rem] items-center justify-center rounded-full px-1.5 py-0.5 text-xs font-bold tabular-nums ' + countClass + '">' + count + '</span>' +
+        '</button>'
+      );
+    }).join('');
+  }
+
+  function normalizeQuery_(raw) {
+    return String(raw == null ? '' : raw).trim().toLowerCase();
+  }
+
+  function matchesFields_(fields, needle) {
+    if (!needle) return true;
+    return fields.some(val => String(val == null ? '' : val).toLowerCase().indexOf(needle) !== -1);
+  }
+
+  function matchesTaskQuery_(item, needle) {
+    if (!needle) return true;
+    const fields = [item.title, item.location];
+    if (state.full) {
+      fields.push(item.assignees, item.details, item.notes);
+      if (Array.isArray(item.assigneesOnLeave)) fields.push(item.assigneesOnLeave.join(' '));
+    }
+    return matchesFields_(fields, needle);
+  }
+
+  function matchesLeaveQuery_(row, needle) {
+    return matchesFields_([row.name, row.type, row.period, row.range], needle);
+  }
+
+  function matchesBirthdayQuery_(item, needle) {
+    return matchesFields_([item.title, item.details], needle);
+  }
+
+  function syncSearchControls_() {
+    const input = $('searchInput');
+    if (input) {
+      input.placeholder = state.full
+        ? 'ค้นหางาน สถานที่ ผู้รับผิดชอบ หรือผู้ลา…'
+        : 'ค้นหางาน หรือสถานที่ในเดือนนี้…';
+      if (input.value !== state.query) input.value = state.query;
+    }
+    const clearBtn = $('btnClearSearch');
+    if (clearBtn) {
+      const hasQuery = !!normalizeQuery_(state.query);
+      clearBtn.hidden = !hasQuery;
+      clearBtn.classList.toggle('hidden', !hasQuery);
+      clearBtn.classList.toggle('inline-flex', hasQuery);
+    }
+  }
+
+  function buildDayBuckets_(data) {
+    const category = state.category || 'all';
+    const needle = normalizeQuery_(state.query);
+    const filtering = category !== 'all' || !!needle;
+    const includeTasks = category === 'all' || category === 'tasks' || category === 'mine';
+    const includeLeaves = state.full && (category === 'all' || category === 'leaves' || category === 'mine');
+    const includeBirthdays = state.full && category === 'all';
+    const mineOnly = !!(state.full && category === 'mine' && state.viewer);
+
+    const visibleItems = (data.items || []).filter(item => {
+      if (!item) return false;
+      if (item.isBirthday) return includeBirthdays && matchesBirthdayQuery_(item, needle);
+      if (!includeTasks) return false;
+      if (mineOnly && !isMine(item)) return false;
+      return matchesTaskQuery_(item, needle);
+    });
+    const visibleLeaves = includeLeaves
+      ? (data.leaves || []).filter(row => row && (!mineOnly || row.name === state.viewer) && matchesLeaveQuery_(row, needle))
+      : [];
+    const dayBuckets = {};
+    const itemsByDate = {};
+    const leavesByDate = {};
+    const ensureBucket = date => (dayBuckets[date] = dayBuckets[date] || { tasks: [], leaves: [], birthdays: [] });
+
+    visibleItems.forEach(item => {
+      const bucket = ensureBucket(item.date);
+      if (item.isBirthday) {
+        bucket.birthdays.push(item);
+      } else {
+        bucket.tasks.push(item);
+        (itemsByDate[item.date] = itemsByDate[item.date] || []).push(item);
+      }
+    });
+    // ผู้ลาถูกส่งมาเฉพาะมุมมองเจ้าหน้าที่ — วันที่มีแต่คนลาไม่มีงานก็ต้องมีหัวข้อวันโผล่ด้วย
+    visibleLeaves.forEach(row => {
+      (leavesByDate[row.date] = leavesByDate[row.date] || []).push(row);
+      ensureBucket(row.date).leaves.push(row);
+    });
+
+    const dates = Object.keys(dayBuckets).sort();
+    return { filtering: filtering, needle: needle, dayBuckets: dayBuckets, itemsByDate: itemsByDate, leavesByDate: leavesByDate, dates: dates };
+  }
+
+  function countBucketEntries_(bucket) {
+    if (!bucket) return 0;
+    return bucket.tasks.length + (state.full ? bucket.leaves.length + bucket.birthdays.length : 0);
+  }
+
+  function renderActiveFilterBar_(selectedDate, category, rawQuery, matchCount) {
+    const queryText = String(rawQuery || '').trim();
+    const hasCategory = category !== 'all';
+    if (!selectedDate && !hasCategory && !queryText) return '';
+    const pills = [];
+    if (selectedDate) {
+      const dateText = dayLabel(selectedDate);
+      pills.push(
+        '<button id="btnClearSelectedDate" type="button" data-clear-selected-date="true" ' +
+                'aria-label="ดูทั้งเดือน (ยกเลิก ' + escapeHtml(dateText) + ')" ' +
+                'class="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-sky-200 bg-white px-3 py-1 text-[0.8125rem] font-semibold text-info hover:bg-sky-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand">' +
+          '<span>' + escapeHtml(dateText) + '</span>' +
+          '<span aria-hidden="true" class="text-xs opacity-75">✕</span>' +
+        '</button>'
+      );
+    }
+    if (hasCategory) {
+      pills.push(
+        '<span class="inline-flex items-center rounded-full border border-sky-200 bg-white px-2.5 py-1 text-[0.8125rem] font-semibold text-info">' +
+          escapeHtml(CATEGORY_LABELS[category] || category) +
+        '</span>'
+      );
+    }
+    if (queryText) {
+      pills.push(
+        '<span class="inline-flex items-center rounded-full border border-sky-200 bg-white px-2.5 py-1 text-[0.8125rem] font-semibold text-info">' +
+          'ค้นหา “' + escapeHtml(queryText) + '”' +
+        '</span>'
+      );
+    }
+    return (
+      '<div data-active-filter-bar="true"' + (selectedDate ? ' data-selected-day-bar="true"' : '') +
+           ' role="status" aria-live="polite" ' +
+           'class="ui-alert ui-alert-info mb-4 flex flex-wrap items-center justify-between gap-2 py-2 text-[0.8125rem]">' +
+        '<div class="flex flex-wrap items-center gap-1.5 min-w-0">' +
+          pills.join('') +
+          '<span data-filter-match-count="true" class="px-1 text-[0.8125rem] font-semibold text-info">พบ ' + matchCount + ' รายการ</span>' +
+        '</div>' +
+        '<button id="btnClearFilters" type="button" data-clear-filters="true" ' +
+                'class="ui-btn-soft min-h-11 shrink-0 px-3 py-2 text-[0.8125rem] whitespace-nowrap">ล้างตัวกรอง</button>' +
+      '</div>'
+    );
+  }
+
+  function renderZeroMatchEmptyState_(selectedDate) {
+    return (
+      '<div data-empty-filter="true" class="ui-empty-state">' +
+        '<p class="text-sm font-bold text-slate-800">ไม่พบรายการที่ตรงกับตัวกรอง</p>' +
+        '<p class="text-[0.8125rem] text-text-muted mt-1">' +
+          (selectedDate
+            ? 'ไม่มีรายการในวันที่เลือกที่ตรงกับเงื่อนไขปัจจุบัน ลองล้างตัวกรองเพื่อดูรายการทั้งหมด'
+            : 'ไม่มีรายการในเดือนนี้ที่ตรงกับเงื่อนไขปัจจุบัน ลองล้างตัวกรองเพื่อดูรายการทั้งหมด') +
+        '</p>' +
+        '<button type="button" data-clear-filters="true" class="ui-btn-soft mt-4">ล้างตัวกรอง</button>' +
+      '</div>'
+    );
+  }
+
+  function renderScheduleList_(data, prebuilt) {
+    const { filtering, needle, dayBuckets, dates } = prebuilt || buildDayBuckets_(data);
+    const isCurrentMonth = !!(state.today && state.month === state.today.slice(0, 7));
+    const selectedDate = (state.selectedDate && state.selectedDate.slice(0, 7) === state.month)
+      ? state.selectedDate
+      : '';
+    const hasSearch = !!needle;
+    const category = state.category || 'all';
+    const hasActiveFilters = !!(selectedDate || filtering);
+    const matchCount = selectedDate
+      ? countBucketEntries_(dayBuckets[selectedDate])
+      : dates.reduce((sum, d) => sum + countBucketEntries_(dayBuckets[d]), 0);
+    const activeBarHtml = renderActiveFilterBar_(selectedDate, category, state.query, matchCount);
+
+    let html = '';
+    if (selectedDate) {
+      const variant = selectedDate === state.today
+        ? 'today'
+        : (isCurrentMonth && selectedDate < state.today ? 'past' : 'upcoming');
+      const bucket = dayBuckets[selectedDate];
+      const hasEntries = matchCount > 0;
+      const selectedBody = hasEntries
+        ? renderDaySection(selectedDate, bucket, variant, filtering)
+        : (variant === 'today' && !filtering
+          ? renderDaySection(selectedDate, bucket, variant, false)
+          : renderZeroMatchEmptyState_(selectedDate));
+      html = activeBarHtml + selectedBody;
+    } else if (isCurrentMonth) {
+      const pastDates = dates.filter(d => d < state.today);
+      const upcomingDates = dates.filter(d => d > state.today);
+      const hasTodayMatches = countBucketEntries_(dayBuckets[state.today]) > 0;
+      if (hasActiveFilters && !dates.length) {
+        html = activeBarHtml + renderZeroMatchEmptyState_('');
+      } else if (hasSearch) {
+        const todayHtml = hasTodayMatches
+          ? renderDaySection(state.today, dayBuckets[state.today], 'today', filtering)
+          : '';
+        const revealedPastHtml = pastDates.length
+          ? '<div data-past-days-revealed="true">' +
+              pastDates.map(date => renderDaySection(date, dayBuckets[date], 'past', filtering)).join('') +
+            '</div>'
+          : '';
+        const upcomingHtml = upcomingDates.map(date =>
+          renderDaySection(date, dayBuckets[date], 'upcoming', filtering)
+        ).join('');
+        html = activeBarHtml + todayHtml + revealedPastHtml + upcomingHtml;
+      } else {
+        const todayHtml = (!filtering || hasTodayMatches)
+          ? renderDaySection(state.today, dayBuckets[state.today], 'today', filtering)
+          : '';
+        const pastHtml = renderPastDaysDrawer(pastDates, dayBuckets, filtering);
+        const upcomingHtml = upcomingDates.map(date =>
+          renderDaySection(date, dayBuckets[date], 'upcoming', filtering)
+        ).join('');
+        const emptyMonthNote = !dates.length
+          ? '<p class="py-6 text-center text-text-muted text-[0.8125rem]">ไม่มีรายการอื่นในเดือนนี้</p>'
+          : (filtering && !state.showPastDays && !hasTodayMatches && !upcomingDates.length && pastDates.length
+            ? '<p data-past-days-hint="true" class="py-4 text-center text-text-muted text-[0.8125rem]">ไม่มีรายการที่ตรงกับตัวกรองในวันนี้หรือวันถัดไป — แตะแถบด้านบนเพื่อดูวันที่ผ่านมา</p>'
+            : '');
+        html = activeBarHtml + todayHtml + pastHtml + upcomingHtml + emptyMonthNote;
+      }
+    } else {
+      html = dates.length
+        ? activeBarHtml + dates.map(date => renderDaySection(date, dayBuckets[date], 'upcoming', filtering)).join('')
+        : (hasActiveFilters
+          ? activeBarHtml + renderZeroMatchEmptyState_('')
+          : '<div class="ui-empty-state"><p class="text-text-muted text-sm">ยังไม่มีรายการในเดือนนี้</p></div>');
+    }
+    $('viewList').innerHTML = html;
+  }
+
+  function renderMiniCalendarFromData_(data, prebuilt) {
+    const { itemsByDate, leavesByDate, dates } = prebuilt || buildDayBuckets_(data);
+    renderMiniCalendar(itemsByDate, leavesByDate, dates);
   }
 
   function renderMonth(data) {
+    state.currentData = data;
     showStatus('none');
-    // กรอง "งานของฉัน": เหลือเฉพาะงานที่ผู้ดูรับผิดชอบ + ใบลาของผู้ดูเอง (กรองตอนแสดงผล
-    // จากข้อมูลเดิมใน cache — สลับเปิด/ปิดได้ทันทีไม่ต้องดึงใหม่)
-    const filtering = state.full && state.mine && state.viewer;
-    const items = (data.items || []).filter(item => !filtering || isMine(item));
-    const leaves = (data.leaves || []).filter(row => !filtering || row.name === state.viewer);
-    const byDate = {};
-    items.forEach(item => {
-      (byDate[item.date] = byDate[item.date] || []).push(item);
-    });
-    // ผู้ลาถูกส่งมาเฉพาะมุมมองเจ้าหน้าที่ — วันที่มีแต่คนลาไม่มีงานก็ต้องมีหัวข้อวันโผล่ด้วย
-    const leavesByDate = {};
-    if (state.full) {
-      leaves.forEach(row => {
-        (leavesByDate[row.date] = leavesByDate[row.date] || []).push(row);
-      });
-    }
-    const dates = Object.keys(Object.assign({}, byDate, leavesByDate)).sort();
-    renderMiniCalendar(byDate, leavesByDate, dates);
+    syncSearchControls_();
+    renderFilterChips_(data);
+    const buckets = buildDayBuckets_(data);
+    renderMiniCalendarFromData_(data, buckets);
+    renderScheduleList_(data, buckets);
+    syncTodayButton_();
+  }
 
-    const html = dates.length
-      ? dates.map(date => {
-          const isToday = date === state.today;
-          return (
-            '<section class="mb-4" id="d-' + date + '">' +
-              '<div class="flex items-center gap-2 mb-1 px-1">' +
-                '<h2 class="text-sm font-bold ' + (isToday ? 'text-primary' : 'text-slate-600') + '">' +
-                  escapeHtml(dayLabel(date)) + '</h2>' +
-                (isToday ? '<span class="px-2 py-0.5 rounded-full bg-primary text-white text-[10px] font-bold">วันนี้</span>' : '') +
-              '</div>' +
-              (byDate[date] || []).map(itemCard).join('') +
-              (leavesByDate[date] || []).map(leaveCard).join('') +
-            '</section>'
-          );
-        }).join('')
-      : '<p class="py-12 text-center text-slate-400 text-sm">' +
-          (filtering ? 'ไม่มีงานที่คุณรับผิดชอบในเดือนนี้' : 'ยังไม่มีรายการในเดือนนี้') + '</p>';
+  function scrollToElement_(el) {
+    if (!el || typeof el.scrollIntoView !== 'function') return;
+    const reduced = typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    el.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'start' });
+  }
 
-    $('viewList').innerHTML = html;
+  function isCategoryAllowed_(category) {
+    if (category === 'all' || category === 'tasks') return true;
+    if (category === 'leaves') return !!state.full;
+    if (category === 'mine') return !!(state.full && state.viewer);
+    return false;
+  }
 
-    // เดือนปัจจุบัน → เลื่อนไปวันนี้ (หรือวันทำการถัดไป) ให้เอง
-    if (state.month === todayMonth()) {
-      const anchor = dates.find(d => d >= state.today) || dates[dates.length - 1];
-      if (anchor && anchor !== dates[0]) {
-        const el = $('viewList').querySelector('section:nth-of-type(' + (dates.indexOf(anchor) + 1) + ')');
-        if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      }
+  function normalizeCategoryForMode_() {
+    if (!isCategoryAllowed_(state.category)) {
+      state.category = 'all';
     }
   }
 
-  // ชิปกรอง "งานของฉัน": โชว์เฉพาะโหมดเจ้าหน้าที่ที่รู้ชื่อผู้ดู สถานะกด/หน้าตาอิง state.mine
-  function syncMineChip() {
-    $('mineBar').classList.toggle('hidden', !(state.full && state.viewer));
-    const btn = $('btnMine');
-    btn.setAttribute('aria-pressed', state.mine ? 'true' : 'false');
-    btn.className = (state.mine ? 'ui-btn-primary' : 'ui-btn-soft') + ' w-full';
-    btn.textContent = (state.mine ? '✓ ' : '') + 'เฉพาะงานที่ฉันรับผิดชอบ';
+  const MODE_BADGE_BASE_CLASS =
+    'inline-flex items-center gap-1.5 min-w-0 max-w-[11rem] sm:max-w-[16rem] rounded-full border px-2.5 py-1 text-xs font-semibold';
+
+  const MODE_BADGE_VARIANTS = {
+    staff: ' border-white/80 bg-white text-brand-strong',
+    checking: ' border-emerald-200/40 bg-white/15 text-white',
+    public: ' border-white/25 bg-white/15 text-white',
+  };
+
+  function syncModeBadge_() {
+    const badge = $('modeBadge');
+    const badgeText = $('modeBadgeText');
+    const badgeDot = $('modeBadgeDot');
+    const mode = state.full ? 'staff' : (state.enriching ? 'checking' : 'public');
+
+    const label = mode === 'staff'
+      ? (state.viewer ? '✓ เจ้าหน้าที่ · ' + state.viewer : '✓ มุมมองเจ้าหน้าที่')
+      : (mode === 'checking' ? 'กำลังตรวจสิทธิ์…' : 'มุมมองทั่วไป');
+
+    const title = mode === 'staff'
+      ? (state.viewer ? 'มุมมองเจ้าหน้าที่: ' + state.viewer : 'มุมมองเจ้าหน้าที่')
+      : (mode === 'checking' ? 'มุมมองทั่วไป — กำลังตรวจสอบสิทธิ์เจ้าหน้าที่' : 'มุมมองทั่วไป');
+
+    badgeText.textContent = label;
+    badge.setAttribute('data-mode', mode);
+    badge.setAttribute('aria-busy', mode === 'checking' ? 'true' : 'false');
+    badge.title = title;
+    badge.className = MODE_BADGE_BASE_CLASS + MODE_BADGE_VARIANTS[mode];
+    badgeDot.classList.toggle('hidden', mode !== 'checking');
+
+    // ปุ่มล็อกอินโชว์เฉพาะ: Public View + มี LIFF ของหน้านี้ให้ล็อกอิน (ซ่อนระหว่างกำลังตรวจสิทธิ์)
+    $('loginCta').classList.toggle('hidden', state.full || !state.liffReady || state.enriching);
   }
 
   function updateModeBadge(data) {
     state.full = !!data.full;
     state.viewer = data.viewer || '';
     if (data.viewMonths) state.viewMonths = data.viewMonths; // วงดูตามโหมดจากเซิร์ฟเวอร์ (source of truth เดียว)
-    if (!state.full) state.mine = false; // หลุดโหมดเจ้าหน้าที่ (token หมดอายุ) → ยกเลิกกรองไปด้วย
-    const badge = $('modeBadge');
-    if (state.full) {
-      badge.textContent = '✓ มุมมองเจ้าหน้าที่';
-        badge.className = 'ui-badge ui-badge-success mt-2';
-    } else {
-      badge.textContent = 'มุมมองทั่วไป';
-      badge.className = 'ui-badge ui-badge-neutral mt-2';
+    if (!state.full) {
+      state.expandedCards.clear();
     }
-    // ปุ่มล็อกอินโชว์เฉพาะ: ไม่เต็มโหมด + มี LIFF ของหน้านี้ให้ล็อกอิน
-    $('loginCta').classList.toggle('hidden', state.full || !state.liffReady);
-    syncMineChip();
+    normalizeCategoryForMode_();
+    syncModeBadge_();
+    syncSearchControls_();
+    renderFilterChips_(data);
   }
 
   // LIFF พร้อมหลังจาก public calendar แสดงแล้ว:
@@ -569,6 +1233,10 @@
       return;
     }
 
+    const seq = ++enrichmentSeq;
+    state.enriching = true;
+    syncModeBadge_();
+
     try {
       const data = await fetchMonth(
         month,
@@ -581,6 +1249,7 @@
         return;
       }
 
+      state.enriching = false;
       updateModeBadge(data);
       renderMonth(data);
       prefetchNeighbors(month);
@@ -591,23 +1260,34 @@
         'schedule staff enrichment failed:',
         err && (err.code || err.message || err)
       );
+    } finally {
+      if (seq === enrichmentSeq && state.enriching) {
+        state.enriching = false;
+        syncModeBadge_();
+      }
     }
   }
 
   function wakeLiffReady_() {
     state.liffReady = true;
 
+    if (state.month && currentToken()) {
+      // เข้า background Staff View enrichment ทันทีโดยไม่สลับ badge/loginCta สองจังหวะ
+      return enrichCurrentMonth_();
+    }
+
     const publicData =
       state.cache[state.month + '_pub'];
 
     if (publicData) {
-      // liffReady เปลี่ยน cacheKey เป็น _full แล้ว จึงต้องหยิบ _pub โดยตรง
-      // เพื่อคง public calendar ที่แสดงสำเร็จไว้ระหว่าง staff enrichment
+      // liffReady เปลี่ยน cacheKey เป็น _full แล้ว จึงหยิบ _pub มาอัปเดตสถานะเท่านั้น
+      // โดยไม่ล้างหรือ re-render ตารางสาธารณะที่แสดงอยู่แล้ว
       updateModeBadge(publicData);
-      renderMonth(publicData);
+    } else {
+      syncModeBadge_();
     }
 
-    return enrichCurrentMonth_();
+    return Promise.resolve();
   }
 
   // เดือนอยู่ในวงที่เซิร์ฟเวอร์ให้ดูไหม (มิเรอร์ scheduleMonthAllowed_ — เงื่อนไขเดียวกับปุ่มนำทาง)
@@ -640,11 +1320,11 @@
       }
       const viewing = m === state.month;
       parts.push(
-        '<button type="button" data-month="' + m + '" class="w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-control text-sm ' +
+        '<button type="button" data-month="' + m + '" class="w-full min-h-11 flex items-center justify-between gap-2 px-3 py-2.5 rounded-control text-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-brand ' +
           (viewing ? 'bg-brand-soft font-bold text-brand-strong' : 'text-slate-700 hover:bg-slate-50') + '">' +
           '<span class="whitespace-nowrap">' + monthLabel(m) + '</span>' +
           '<span class="flex items-center gap-1.5 shrink-0">' +
-            (m === todayM ? '<span class="text-[10px] font-bold text-white bg-primary rounded-full px-2 py-0.5">เดือนนี้</span>' : '') +
+            (m === todayM ? '<span class="text-[0.8125rem] font-bold text-white bg-primary rounded-full px-2 py-0.5">เดือนนี้</span>' : '') +
             (viewing ? '<span aria-hidden="true" class="text-brand-strong">✓</span>' : '') +
           '</span>' +
         '</button>'
@@ -672,8 +1352,21 @@
   async function loadMonth(month) {
     state.today = todayStr(); // คำนวณใหม่ทุกครั้ง — เปิดค้างข้ามเที่ยงคืนแล้วป้าย "วันนี้"/จุด scroll ต้องตามเวลาจริง
     state.month = month;
+    state.showPastDays = false;
+    state.selectedDate = '';
+    state.query = '';
+    state.expandedCards.clear();
+    state.currentData = null;
+    syncSearchControls_();
+    if (state.enriching) {
+      enrichmentSeq += 1;
+      state.enriching = false;
+      // ถ้ามี token อยู่แล้ว loadMonth จะดึง Staff View ต่อทันที จึงไม่แฟลช loginCta ระหว่างเปลี่ยนเดือน
+      if (!currentToken()) syncModeBadge_();
+    }
     toggleMonthPicker(false);
     $('monthLabel').textContent = monthLabel(month);
+    syncTodayButton_();
     updateNavState(true); // ปุ่มทุกปุ่มหรี่ลงทันทีที่เริ่มโหลด — เห็นชัดว่าคำสั่งถูกรับแล้ว
     showStatus('loading');
     try {
@@ -685,6 +1378,7 @@
       renderMonth(data);
       prefetchNeighbors(month);
     } catch (err) {
+      syncModeBadge_();
       $('errorMessage').textContent = err.message || 'เกิดข้อผิดพลาด';
       showStatus('error');
     } finally {
@@ -748,6 +1442,26 @@
 
   $('btnPrev').addEventListener('click', function () { loadMonth(shiftMonth(state.month, -1)); });
   $('btnNext').addEventListener('click', function () { loadMonth(shiftMonth(state.month, 1)); });
+  $('btnToday').addEventListener('click', function () {
+    const targetMonth = todayMonth();
+    toggleMonthPicker(false);
+    const finishJump = function () {
+      const todayEl = state.today ? document.getElementById('d-' + state.today) : null;
+      scrollToElement_(todayEl);
+      const monthBtn = $('btnMonth');
+      if (monthBtn) monthBtn.focus();
+    };
+    if (state.month !== targetMonth) {
+      state.selectedDate = '';
+      return loadMonth(targetMonth).then(finishJump);
+    }
+    if (state.selectedDate) {
+      state.selectedDate = '';
+      if (state.currentData) renderMonth(state.currentData);
+      else syncTodayButton_();
+    }
+    finishJump();
+  });
   // รีเฟรช: ล้างเฉพาะ cache "ฝั่งหน้าเว็บ" ของเดือนที่ดูอยู่แล้วดึงใหม่ — ไม่มีพารามิเตอร์ขอให้
   // เซิร์ฟเวอร์ข้าม cache ของเขา (กันถูกยิงรัวกระทบโควตา) ข้อมูลสดที่สุดที่ได้จึงเท่ากับ
   // อายุ cache ฝั่งเซิร์ฟเวอร์ (≤5 นาที) — ต้องการของสดกว่านั้นให้เป็นฟีเจอร์ฝั่งผู้ดูแลเท่านั้น
@@ -760,38 +1474,161 @@
     const btn = e.target.closest('[data-month]');
     if (!btn) return;
     toggleMonthPicker(false);
-    if (btn.dataset.month !== state.month) loadMonth(btn.dataset.month); // เดือนเดิมไม่โหลดซ้ำ ปิดรายการอย่างเดียว
+    if (btn.dataset.month !== state.month) {
+      return loadMonth(btn.dataset.month).finally(function () {
+        $('btnMonth').focus();
+      });
+    }
+    $('btnMonth').focus();
   });
   // แตะนอกรายการ = ปิด / กด Esc = ปิดแล้วคืน focus กลับที่ปุ่มชื่อเดือน
   document.addEventListener('click', function (e) {
     if (!$('monthPicker').classList.contains('hidden') &&
         !e.target.closest('#monthPicker') && !e.target.closest('#btnMonth')) toggleMonthPicker(false);
   });
+  function setMiniCalOpen_(open) {
+    state.miniCalOpen = !!open;
+    if (state.currentData) renderMiniCalendarFromData_(state.currentData);
+    const nextToggle = $('btnMiniCalToggle');
+    if (nextToggle) nextToggle.focus();
+  }
   document.addEventListener('keydown', function (e) {
-    if (e.key === 'Escape' && !$('monthPicker').classList.contains('hidden')) {
+    if (e.key !== 'Escape' || e.defaultPrevented) return;
+    if (!$('monthPicker').classList.contains('hidden')) {
       toggleMonthPicker(false);
       $('btnMonth').focus();
+      return;
+    }
+    if (state.miniCalOpen) {
+      const miniCal = $('miniCal');
+      const activeEl = document.activeElement;
+      const insideMiniCal = !!(miniCal && activeEl && (
+        activeEl === miniCal ||
+        (typeof miniCal.contains === 'function' && miniCal.contains(activeEl)) ||
+        (typeof activeEl.closest === 'function' && activeEl.closest('#miniCal'))
+      ));
+      const toggleBtn = $('btnMiniCalToggle');
+      const toggleVisible = !!(toggleBtn && (
+        typeof toggleBtn.offsetParent === 'undefined' || toggleBtn.offsetParent !== null
+      ));
+      if (insideMiniCal && toggleVisible) {
+        setMiniCalOpen_(false);
+      }
     }
   });
-  // แตะวันที่มีรายการในปฏิทินย่อ = เลื่อนลิสต์ไปหาวันนั้น
+  // แตะวันที่มีรายการในปฏิทินย่อ = ไฮไลต์และกรองลิสต์เฉพาะวันนั้น (แตะซ้ำเพื่อยกเลิก)
   $('miniCal').addEventListener('click', function (e) {
-    const btn = e.target.closest('[data-scroll]');
-    if (!btn) return;
-    const el = document.getElementById('d-' + btn.dataset.scroll);
-    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    const toggleBtn = e.target.closest('[data-mini-cal-toggle]');
+    if (toggleBtn) {
+      setMiniCalOpen_(!state.miniCalOpen);
+      return;
+    }
+    const dateBtn = e.target.closest('[data-select-date]');
+    if (!dateBtn) return;
+    const targetDate = dateBtn.dataset.selectDate;
+    if (!targetDate) return;
+    state.selectedDate = state.selectedDate === targetDate ? '' : targetDate;
+    if (state.currentData) renderMonth(state.currentData);
+    const nextDateBtn = $('cal-day-' + targetDate);
+    if (nextDateBtn) nextDateBtn.focus();
+  });
+  $('viewList').addEventListener('click', function (e) {
+    const clearAllBtn = e.target.closest('[data-clear-filters]');
+    if (clearAllBtn) {
+      state.selectedDate = '';
+      state.category = 'all';
+      state.query = '';
+      state.expandedCards.clear();
+      syncSearchControls_();
+      if (state.currentData) renderMonth(state.currentData);
+      else {
+        renderFilterChips_(null);
+        syncTodayButton_();
+      }
+      const chipAll = $('chip-all');
+      if (chipAll) chipAll.focus();
+      return;
+    }
+    const clearDateBtn = e.target.closest('[data-clear-selected-date]');
+    if (clearDateBtn) {
+      state.selectedDate = '';
+      if (state.currentData) renderMonth(state.currentData);
+      const monthBtn = $('btnMonth');
+      if (monthBtn) monthBtn.focus();
+      return;
+    }
+    const pastBtn = e.target.closest('[data-past-toggle]');
+    if (pastBtn) {
+      state.showPastDays = !state.showPastDays;
+      if (state.currentData) renderScheduleList_(state.currentData);
+      const nextBtn = $('btnPastDays');
+      if (nextBtn) nextBtn.focus();
+      return;
+    }
+    const accBtn = e.target.closest('[data-accordion-toggle]');
+    if (accBtn) {
+      const key = accBtn.dataset.accordionToggle;
+      if (!key) return;
+      if (state.expandedCards.has(key)) state.expandedCards.delete(key);
+      else state.expandedCards.add(key);
+      if (state.currentData) renderScheduleList_(state.currentData);
+      const nextBtn = $('acc-btn-' + key);
+      if (nextBtn) nextBtn.focus();
+    }
   });
 
   // ---------- ปัดนิ้วเปลี่ยนเดือน ----------
   // ปัดแนวนอน = เปลี่ยนเดือน (ต้องชัดกว่าแนวตั้งอย่างน้อย 1.5 เท่า กันขโมยการเลื่อนอ่านลิสต์)
   // ยึดสถานะ disabled ของปุ่ม ‹ › เป็นเงื่อนไข — มันรวม "กำลังโหลด" และ "ชนขอบเขตเดือน" ไว้แล้ว
+  // และข้าม gesture ที่เริ่มจากคอนโทรลที่เลื่อนแนวนอนได้ (เช่น แถบชิปกรอง หรือช่องค้นหา)
   const SWIPE_MIN_PX = 60;
   let touchStart = null;
+  function isHorizontallyScrollable_(el) {
+    if (!el) return false;
+    if (el.dataset && el.dataset.swipeGuard === 'true') return true;
+    const tag = String(el.tagName || '').toUpperCase();
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+    const scrollW = Number(el.scrollWidth || 0);
+    const clientW = Number(el.clientWidth || 0);
+    if (scrollW > clientW + 1) {
+      if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
+        try {
+          const overflowX = window.getComputedStyle(el).overflowX;
+          if (overflowX === 'auto' || overflowX === 'scroll') return true;
+        } catch (err) {
+          return true;
+        }
+      } else {
+        return true;
+      }
+    }
+    return false;
+  }
+  function shouldIgnoreSwipe_(target) {
+    if (!target) return false;
+    if (typeof target.closest === 'function' && target.closest('[data-swipe-guard], input, textarea, select')) {
+      return true;
+    }
+    let node = target;
+    while (node && node !== document.body && node !== document.documentElement) {
+      if (isHorizontallyScrollable_(node)) return true;
+      node = node.parentElement || null;
+    }
+    return false;
+  }
   document.addEventListener('touchstart', function (e) {
+    if (!e || !e.changedTouches || !e.changedTouches.length || shouldIgnoreSwipe_(e.target)) {
+      touchStart = null;
+      return;
+    }
     const t = e.changedTouches[0];
     touchStart = { x: t.clientX, y: t.clientY };
   }, { passive: true });
+  document.addEventListener('touchcancel', function () {
+    touchStart = null;
+  }, { passive: true });
   document.addEventListener('touchend', function (e) {
-    if (!touchStart) return;
+    if (!touchStart || !e || !e.changedTouches || !e.changedTouches.length) return;
     const t = e.changedTouches[0];
     const dx = t.clientX - touchStart.x;
     const dy = t.clientY - touchStart.y;
@@ -801,11 +1638,37 @@
     if ($(forward ? 'btnNext' : 'btnPrev').disabled) return;
     loadMonth(shiftMonth(state.month, forward ? 1 : -1));
   }, { passive: true });
-  $('btnMine').addEventListener('click', function () {
-    state.mine = !state.mine;
-    syncMineChip();
-    const data = state.cache[cacheKey(state.month)];
-    if (data) renderMonth(data); // กรองจากข้อมูลที่โหลดแล้ว ไม่ยิง API ซ้ำ
+  function clearSearch_() {
+    state.query = '';
+    state.expandedCards.clear();
+    syncSearchControls_();
+    if (state.currentData) renderMonth(state.currentData);
+    $('searchInput').focus();
+  }
+  $('searchInput').addEventListener('input', function (e) {
+    state.query = e && e.target ? String(e.target.value || '') : '';
+    state.expandedCards.clear();
+    syncSearchControls_();
+    if (state.currentData) renderMonth(state.currentData);
+  });
+  $('searchInput').addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' && state.query) {
+      e.preventDefault();
+      clearSearch_();
+    }
+  });
+  $('btnClearSearch').addEventListener('click', clearSearch_);
+  $('filterChips').addEventListener('click', function (e) {
+    const chip = e.target.closest('[data-filter-chip]');
+    if (!chip) return;
+    const next = chip.dataset.filterChip;
+    if (!next || !isCategoryAllowed_(next)) return;
+    state.category = (next !== 'all' && state.category === next) ? 'all' : next;
+    state.expandedCards.clear();
+    if (state.currentData) renderMonth(state.currentData);
+    else renderFilterChips_(null);
+    const focusChip = $('chip-' + state.category);
+    if (focusChip) focusChip.focus();
   });
   $('btnRetry').addEventListener('click', function () {
     return loadMonth(state.month);

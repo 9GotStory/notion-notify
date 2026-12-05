@@ -37,3 +37,21 @@ _Avoid_: Trigger time, run time
 **Advance Notice**:
 The optional preview section appended to today's **Daily Summary** showing **Scheduled Tasks** and approved leaves for a future day.
 _Avoid_: Lead time, early alert
+
+### Schedule Viewer
+
+**Public View**:
+The unauthenticated schedule view showing **Scheduled Tasks** (time, title, multi-day range, and location) within a narrower month window, excluding internal staff details.
+_Avoid_: Guest mode, general view, public mode
+
+**Staff View**:
+The authenticated schedule view for a registered staff member, adding assignees, task details, notes, **Approved Leaves**, staff birthdays, **Assignee-Leave Conflicts**, and a wider month window.
+_Avoid_: Full mode, internal view, logged-in mode
+
+**Approved Leave**:
+A staff leave entry that has been approved and appears on each covered working day in **Staff View** and the **Daily Summary**.
+_Avoid_: Leave request, absence, off-day
+
+**Assignee-Leave Conflict**:
+A condition where one or more staff members assigned to a **Scheduled Task** also have an **Approved Leave** on the same calendar day.
+_Avoid_: Schedule clash, leave overlap, warning
