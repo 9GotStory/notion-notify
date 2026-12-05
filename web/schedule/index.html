@@ -36,66 +36,117 @@
   };
 </script>
 </head>
-<body class="font-sans bg-canvas text-slate-900 text-[15px] leading-relaxed">
+<body class="font-sans bg-canvas text-slate-900 text-[15px] leading-relaxed min-h-screen">
 
-<div class="max-w-lg mx-auto min-h-screen px-4 pt-6 pb-10">
-
-  <!-- ===== ส่วนหัว ===== -->
-  <header class="text-center mb-5">
-    <img src="../liff-form/logo.png" alt="ตราสัญลักษณ์สำนักงานสาธารณสุขอำเภอสอง"
-         class="w-14 h-14 mx-auto mb-2 object-contain"
-         onerror="this.style.display='none'; document.getElementById('logoFallback').style.display='flex';">
-    <div id="logoFallback" style="display:none"
-         class="w-14 h-14 rounded-full bg-primary text-white items-center justify-center mx-auto mb-2 shadow-sm">
-      <span class="text-sm font-bold tracking-wide">สสอ.</span>
+<!-- ===== ส่วนหัวแบบกระชับ (สีแบรนด์ #0F6E56) ===== -->
+<header class="bg-brand text-white shadow-sm">
+  <div class="max-w-lg md:max-w-xl lg:max-w-5xl mx-auto px-4 py-2.5 flex items-center justify-between gap-2.5">
+    <div class="flex items-center gap-2.5 min-w-0">
+      <img src="../liff-form/logo.png" alt="ตราสัญลักษณ์สำนักงานสาธารณสุขอำเภอสอง"
+           class="w-9 h-9 rounded-full bg-white/95 p-0.5 object-contain shrink-0"
+           onerror="this.style.display='none'; document.getElementById('logoFallback').style.display='flex';">
+      <div id="logoFallback" style="display:none"
+           class="w-9 h-9 rounded-full bg-white/15 border border-white/25 text-white items-center justify-center shrink-0">
+        <span class="text-xs font-bold tracking-wide">สสอ.</span>
+      </div>
+      <div class="min-w-0">
+        <h1 class="text-base font-bold leading-tight truncate">ตารางงาน</h1>
+        <p class="text-[13px] text-white/80 leading-tight truncate">สสอ.สอง แพร่</p>
+      </div>
     </div>
-    <h1 class="text-lg font-bold">ตารางงาน</h1>
-    <p class="text-sm text-slate-500 mt-0.5">สำนักงานสาธารณสุขอำเภอสอง จังหวัดแพร่</p>
-    <p id="modeBadge" class="inline-block mt-2 px-2.5 py-1 rounded-full text-xs font-semibold bg-slate-100 text-slate-600">กำลังเปิด…</p>
-  </header>
-
-  <!-- แถบเชิญเจ้าหน้าที่ล็อกอิน (โชว์เฉพาะมุมมองทั่วไปที่มี LIFF ให้ใช้) -->
-  <div id="loginCta" class="ui-alert ui-alert-info hidden mb-4">
-    <p class="text-sky-800">เจ้าหน้าที่ที่เข้าสู่ระบบด้วย LINE จะเห็นผู้รับผิดชอบ รายละเอียด และผู้ลาเพิ่มเติม</p>
-    <button id="btnLogin" type="button" class="ui-btn-primary mt-2 w-full sm:w-auto">เข้าสู่ระบบด้วย LINE</button>
-  </div>
-
-  <!-- ===== เลือกเดือน ===== -->
-  <nav class="ui-card flex items-center justify-between px-3 py-2.5 mb-4" aria-label="เลือกเดือน">
-    <button id="btnPrev" type="button" aria-label="เดือนก่อนหน้า" class="w-11 h-11 rounded-full hover:bg-slate-100 text-slate-600 text-lg font-bold disabled:opacity-30 disabled:hover:bg-transparent focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand">‹</button>
-    <div class="relative flex items-center">
-      <button id="btnMonth" type="button" aria-haspopup="true" aria-expanded="false"
-              class="rounded-control px-2 py-1 font-bold focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand">
-        <span id="monthLabel">—</span> <span aria-hidden="true" class="text-slate-400 text-xs">▾</span>
-      </button>
+    <div class="flex items-center gap-1.5 shrink-0">
+      <span id="modeBadge" role="status" aria-live="polite" data-mode="loading" aria-busy="false"
+            class="inline-flex items-center gap-1.5 max-w-[148px] sm:max-w-[210px] rounded-full border border-white/25 bg-white/15 px-2.5 py-1 text-xs font-semibold text-white">
+        <span id="modeBadgeDot" class="hidden w-2 h-2 rounded-full bg-emerald-200 animate-pulse motion-reduce:animate-none shrink-0" aria-hidden="true"></span>
+        <span id="modeBadgeText" class="truncate">กำลังเปิด…</span>
+      </span>
       <button id="btnRefresh" type="button" aria-label="รีเฟรชตารางงาน"
-              class="w-11 h-11 rounded-full hover:bg-slate-100 text-slate-500 text-lg font-bold disabled:opacity-30 disabled:hover:bg-transparent focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand">⟳</button>
-      <!-- รายการเดือนที่ระบบให้ดู: ย้อน 1 ถึงล่วงหน้า 6 เดือน (เจ้าหน้าที่ ±12) ตามวงที่เซิร์ฟเวอร์ส่งมา -->
-      <div id="monthPicker" class="hidden absolute left-1/2 -translate-x-1/2 top-full mt-2 z-20 w-60 max-h-[60vh] overflow-y-auto ui-card p-1.5" aria-label="เลือกเดือน"></div>
+              class="inline-flex items-center justify-center w-11 h-11 min-w-11 min-h-11 rounded-full text-white/90 hover:bg-white/15 active:bg-white/20 text-lg font-bold transition-colors motion-reduce:transition-none disabled:opacity-40 disabled:hover:bg-transparent focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white">⟳</button>
     </div>
-    <button id="btnNext" type="button" aria-label="เดือนถัดไป" class="w-11 h-11 rounded-full hover:bg-slate-100 text-slate-600 text-lg font-bold disabled:opacity-30 disabled:hover:bg-transparent focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand">›</button>
-  </nav>
-
-  <!-- ===== ปฏิทินย่อของเดือนที่ดู — จุดบอกวันที่มีรายการ แตะวันที่เพื่อเลื่อนลิสต์ไปหา ===== -->
-  <div id="miniCal" class="ui-card p-3 mb-4"></div>
-
-  <!-- ===== กรองงานของฉัน (โชว์เฉพาะโหมดเจ้าหน้าที่ที่รู้ชื่อผู้ดู) ===== -->
-  <div id="mineBar" class="hidden mb-3">
-    <button id="btnMine" type="button" aria-pressed="false" class="ui-btn-soft w-full">เฉพาะงานที่ฉันรับผิดชอบ</button>
   </div>
+</header>
 
-  <!-- ===== รายการ ===== -->
-  <section id="viewList"></section>
+<div class="max-w-lg md:max-w-xl lg:max-w-5xl mx-auto px-4 pt-3 pb-10 lg:pt-5">
 
-  <!-- สถานะกำลังโหลด/ผิดพลาด (ถูกย้ายเข้า viewList ตอน render) -->
-  <div id="viewLoading" class="py-16 text-center text-slate-500">
-    <div class="w-7 h-7 border-[3px] border-primary border-t-transparent rounded-full animate-spin mx-auto mb-3"></div>
-    กำลังโหลดตารางงาน…
-  </div>
-  <div id="viewError" class="hidden py-16 text-center">
-    <div class="text-3xl mb-3">😟</div>
-    <p id="errorMessage" class="text-red-700 font-medium mb-5 px-4"></p>
-    <button id="btnRetry" type="button" class="ui-btn-primary">ลองใหม่</button>
+  <!-- แถบเชิญเจ้าหน้าที่ล็อกอินแบบแถวเดียว (โชว์เฉพาะ Public View ที่มี LIFF ให้ใช้) -->
+  <section id="loginCta" aria-label="เข้าสู่ระบบเจ้าหน้าที่" class="hidden mb-3">
+    <div class="ui-alert ui-alert-info flex items-center justify-between gap-3 py-2 text-[13px]">
+      <p class="min-w-0 leading-snug">เจ้าหน้าที่เข้าสู่ระบบ LINE เพื่อดูผู้รับผิดชอบและผู้ลา</p>
+      <button id="btnLogin" type="button" class="ui-btn-primary shrink-0 px-3 py-2 text-[13px] whitespace-nowrap">เข้าสู่ระบบ LINE</button>
+    </div>
+  </section>
+
+  <div id="scheduleLayout" class="lg:grid lg:grid-cols-[320px_minmax(0,1fr)] lg:items-start lg:gap-6">
+
+    <aside id="scheduleSidebar" class="lg:sticky lg:top-4 space-y-3 mb-4 lg:mb-0">
+      <!-- ===== เลือกเดือน ===== -->
+      <nav class="ui-card flex items-center justify-between px-2.5 py-2" aria-label="เลือกเดือน">
+        <button id="btnPrev" type="button" aria-label="เดือนก่อนหน้า" class="w-11 h-11 rounded-full hover:bg-slate-100 text-slate-600 text-lg font-bold disabled:opacity-30 disabled:hover:bg-transparent focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand">‹</button>
+        <div class="relative flex items-center">
+          <button id="btnMonth" type="button" aria-haspopup="true" aria-expanded="false"
+                  class="min-h-11 rounded-control px-3 py-2 font-bold focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand">
+            <span id="monthLabel">—</span> <span aria-hidden="true" class="text-slate-400 text-xs">▾</span>
+          </button>
+          <!-- รายการเดือนที่ระบบให้ดู: ย้อน 1 ถึงล่วงหน้า 6 เดือน (เจ้าหน้าที่ ±12) ตามวงที่เซิร์ฟเวอร์ส่งมา -->
+          <div id="monthPicker" class="hidden absolute left-1/2 -translate-x-1/2 top-full mt-2 z-20 w-60 max-h-[60vh] overflow-y-auto ui-card p-1.5" aria-label="เลือกเดือน"></div>
+        </div>
+        <button id="btnNext" type="button" aria-label="เดือนถัดไป" class="w-11 h-11 rounded-full hover:bg-slate-100 text-slate-600 text-lg font-bold disabled:opacity-30 disabled:hover:bg-transparent focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand">›</button>
+      </nav>
+
+      <!-- ===== ปฏิทินย่อของเดือนที่ดู — จุดบอกวันที่มีรายการ แตะวันที่เพื่อเลื่อนลิสต์ไปหา ===== -->
+      <div id="miniCal" class="ui-card p-3"></div>
+
+      <!-- ===== กรองงานของฉัน (โชว์เฉพาะโหมดเจ้าหน้าที่ที่รู้ชื่อผู้ดู) ===== -->
+      <div id="mineBar" class="hidden">
+        <button id="btnMine" type="button" aria-pressed="false" class="ui-btn-soft w-full">เฉพาะงานที่ฉันรับผิดชอบ</button>
+      </div>
+    </aside>
+
+    <main id="scheduleMain" class="min-w-0">
+      <!-- ===== รายการ ===== -->
+      <section id="viewList"></section>
+
+      <!-- สถานะกำลังโหลด (3 skeleton cards รองรับ prefers-reduced-motion) และผิดพลาด -->
+      <div id="viewLoading" role="status" aria-live="polite" aria-label="กำลังโหลดตารางงาน" class="space-y-3">
+        <span class="sr-only">กำลังโหลดตารางงาน…</span>
+        <div data-skeleton-card="true" class="ui-card p-4 animate-pulse motion-reduce:animate-none" aria-hidden="true">
+          <div class="flex items-center gap-3 mb-3">
+            <div class="h-5 w-16 rounded-full bg-slate-200"></div>
+            <div class="h-5 w-2/3 rounded bg-slate-200"></div>
+          </div>
+          <div class="space-y-2">
+            <div class="h-3.5 w-1/2 rounded bg-slate-100"></div>
+            <div class="h-3.5 w-1/3 rounded bg-slate-100"></div>
+          </div>
+        </div>
+        <div data-skeleton-card="true" class="ui-card p-4 animate-pulse motion-reduce:animate-none" aria-hidden="true">
+          <div class="flex items-center gap-3 mb-3">
+            <div class="h-5 w-16 rounded-full bg-slate-200"></div>
+            <div class="h-5 w-3/4 rounded bg-slate-200"></div>
+          </div>
+          <div class="space-y-2">
+            <div class="h-3.5 w-2/5 rounded bg-slate-100"></div>
+            <div class="h-3.5 w-1/2 rounded bg-slate-100"></div>
+          </div>
+        </div>
+        <div data-skeleton-card="true" class="ui-card p-4 animate-pulse motion-reduce:animate-none" aria-hidden="true">
+          <div class="flex items-center gap-3 mb-3">
+            <div class="h-5 w-16 rounded-full bg-slate-200"></div>
+            <div class="h-5 w-3/5 rounded bg-slate-200"></div>
+          </div>
+          <div class="space-y-2">
+            <div class="h-3.5 w-1/2 rounded bg-slate-100"></div>
+            <div class="h-3.5 w-1/4 rounded bg-slate-100"></div>
+          </div>
+        </div>
+      </div>
+      <div id="viewError" class="hidden ui-card py-12 px-4 text-center">
+        <div class="text-3xl mb-3" aria-hidden="true">😟</div>
+        <p id="errorMessage" class="text-red-700 font-medium mb-5 px-4"></p>
+        <button id="btnRetry" type="button" class="ui-btn-primary">ลองใหม่</button>
+      </div>
+    </main>
+
   </div>
 
 </div>
@@ -124,7 +175,9 @@
     viewer: '',       // ชื่อต้นของผู้ดูจากเซิร์ฟเวอร์ (เฉพาะโหมดเจ้าหน้าที่) — ใช้กรองงานของตัวเอง
     mine: false,      // เปิดกรองเฉพาะงานที่ตัวเองรับผิดชอบ (+ใบลาของตัวเอง)
     liffReady: false, // มี LIFF แอปของหน้านี้ให้ใช้
+    enriching: false, // กำลังตรวจสิทธิ์และดึงข้อมูล Staff View ในฉากหลัง
   };
+  let enrichmentSeq = 0;
 
   function $(id) { return document.getElementById(id); }
 
@@ -537,21 +590,46 @@
     btn.textContent = (state.mine ? '✓ ' : '') + 'เฉพาะงานที่ฉันรับผิดชอบ';
   }
 
+  const MODE_BADGE_BASE_CLASS =
+    'inline-flex items-center gap-1.5 max-w-[148px] sm:max-w-[210px] rounded-full border px-2.5 py-1 text-xs font-semibold';
+
+  const MODE_BADGE_VARIANTS = {
+    staff: ' border-white/80 bg-white text-brand-strong',
+    checking: ' border-emerald-200/40 bg-white/15 text-white',
+    public: ' border-white/25 bg-white/15 text-white',
+  };
+
+  function syncModeBadge_() {
+    const badge = $('modeBadge');
+    const badgeText = $('modeBadgeText');
+    const badgeDot = $('modeBadgeDot');
+    const mode = state.full ? 'staff' : (state.enriching ? 'checking' : 'public');
+
+    const label = mode === 'staff'
+      ? (state.viewer ? '✓ เจ้าหน้าที่ · ' + state.viewer : '✓ มุมมองเจ้าหน้าที่')
+      : (mode === 'checking' ? 'กำลังตรวจสิทธิ์…' : 'มุมมองทั่วไป');
+
+    const title = mode === 'staff'
+      ? (state.viewer ? 'มุมมองเจ้าหน้าที่: ' + state.viewer : 'มุมมองเจ้าหน้าที่')
+      : (mode === 'checking' ? 'มุมมองทั่วไป — กำลังตรวจสอบสิทธิ์เจ้าหน้าที่' : 'มุมมองทั่วไป');
+
+    badgeText.textContent = label;
+    badge.setAttribute('data-mode', mode);
+    badge.setAttribute('aria-busy', mode === 'checking' ? 'true' : 'false');
+    badge.title = title;
+    badge.className = MODE_BADGE_BASE_CLASS + MODE_BADGE_VARIANTS[mode];
+    badgeDot.classList.toggle('hidden', mode !== 'checking');
+
+    // ปุ่มล็อกอินโชว์เฉพาะ: Public View + มี LIFF ของหน้านี้ให้ล็อกอิน (ซ่อนระหว่างกำลังตรวจสิทธิ์)
+    $('loginCta').classList.toggle('hidden', state.full || !state.liffReady || state.enriching);
+  }
+
   function updateModeBadge(data) {
     state.full = !!data.full;
     state.viewer = data.viewer || '';
     if (data.viewMonths) state.viewMonths = data.viewMonths; // วงดูตามโหมดจากเซิร์ฟเวอร์ (source of truth เดียว)
     if (!state.full) state.mine = false; // หลุดโหมดเจ้าหน้าที่ (token หมดอายุ) → ยกเลิกกรองไปด้วย
-    const badge = $('modeBadge');
-    if (state.full) {
-      badge.textContent = '✓ มุมมองเจ้าหน้าที่';
-        badge.className = 'ui-badge ui-badge-success mt-2';
-    } else {
-      badge.textContent = 'มุมมองทั่วไป';
-      badge.className = 'ui-badge ui-badge-neutral mt-2';
-    }
-    // ปุ่มล็อกอินโชว์เฉพาะ: ไม่เต็มโหมด + มี LIFF ของหน้านี้ให้ล็อกอิน
-    $('loginCta').classList.toggle('hidden', state.full || !state.liffReady);
+    syncModeBadge_();
     syncMineChip();
   }
 
@@ -569,6 +647,10 @@
       return;
     }
 
+    const seq = ++enrichmentSeq;
+    state.enriching = true;
+    syncModeBadge_();
+
     try {
       const data = await fetchMonth(
         month,
@@ -581,6 +663,7 @@
         return;
       }
 
+      state.enriching = false;
       updateModeBadge(data);
       renderMonth(data);
       prefetchNeighbors(month);
@@ -591,23 +674,34 @@
         'schedule staff enrichment failed:',
         err && (err.code || err.message || err)
       );
+    } finally {
+      if (seq === enrichmentSeq && state.enriching) {
+        state.enriching = false;
+        syncModeBadge_();
+      }
     }
   }
 
   function wakeLiffReady_() {
     state.liffReady = true;
 
+    if (state.month && currentToken()) {
+      // เข้า background Staff View enrichment ทันทีโดยไม่สลับ badge/loginCta สองจังหวะ
+      return enrichCurrentMonth_();
+    }
+
     const publicData =
       state.cache[state.month + '_pub'];
 
     if (publicData) {
-      // liffReady เปลี่ยน cacheKey เป็น _full แล้ว จึงต้องหยิบ _pub โดยตรง
-      // เพื่อคง public calendar ที่แสดงสำเร็จไว้ระหว่าง staff enrichment
+      // liffReady เปลี่ยน cacheKey เป็น _full แล้ว จึงหยิบ _pub มาอัปเดตสถานะเท่านั้น
+      // โดยไม่ล้างหรือ re-render ตารางสาธารณะที่แสดงอยู่แล้ว
       updateModeBadge(publicData);
-      renderMonth(publicData);
+    } else {
+      syncModeBadge_();
     }
 
-    return enrichCurrentMonth_();
+    return Promise.resolve();
   }
 
   // เดือนอยู่ในวงที่เซิร์ฟเวอร์ให้ดูไหม (มิเรอร์ scheduleMonthAllowed_ — เงื่อนไขเดียวกับปุ่มนำทาง)
@@ -672,6 +766,12 @@
   async function loadMonth(month) {
     state.today = todayStr(); // คำนวณใหม่ทุกครั้ง — เปิดค้างข้ามเที่ยงคืนแล้วป้าย "วันนี้"/จุด scroll ต้องตามเวลาจริง
     state.month = month;
+    if (state.enriching) {
+      enrichmentSeq += 1;
+      state.enriching = false;
+      // ถ้ามี token อยู่แล้ว loadMonth จะดึง Staff View ต่อทันที จึงไม่แฟลช loginCta ระหว่างเปลี่ยนเดือน
+      if (!currentToken()) syncModeBadge_();
+    }
     toggleMonthPicker(false);
     $('monthLabel').textContent = monthLabel(month);
     updateNavState(true); // ปุ่มทุกปุ่มหรี่ลงทันทีที่เริ่มโหลด — เห็นชัดว่าคำสั่งถูกรับแล้ว
@@ -685,6 +785,7 @@
       renderMonth(data);
       prefetchNeighbors(month);
     } catch (err) {
+      syncModeBadge_();
       $('errorMessage').textContent = err.message || 'เกิดข้อผิดพลาด';
       showStatus('error');
     } finally {
