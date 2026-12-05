@@ -80,21 +80,27 @@
 
     <aside id="scheduleSidebar" class="lg:sticky lg:top-4 space-y-3 mb-4 lg:mb-0">
       <!-- ===== เลือกเดือน ===== -->
-      <nav class="ui-card flex items-center justify-between px-2.5 py-2" aria-label="เลือกเดือน">
-        <button id="btnPrev" type="button" aria-label="เดือนก่อนหน้า" class="w-11 h-11 rounded-full hover:bg-slate-100 text-slate-600 text-lg font-bold disabled:opacity-30 disabled:hover:bg-transparent focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand">‹</button>
-        <div class="relative flex items-center">
-          <button id="btnMonth" type="button" aria-haspopup="true" aria-expanded="false"
-                  class="min-h-11 rounded-control px-3 py-2 font-bold focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand">
-            <span id="monthLabel">—</span> <span aria-hidden="true" class="text-slate-400 text-xs">▾</span>
-          </button>
-          <!-- รายการเดือนที่ระบบให้ดู: ย้อน 1 ถึงล่วงหน้า 6 เดือน (เจ้าหน้าที่ ±12) ตามวงที่เซิร์ฟเวอร์ส่งมา -->
-          <div id="monthPicker" class="hidden absolute left-1/2 -translate-x-1/2 top-full mt-2 z-20 w-60 max-h-[60vh] overflow-y-auto ui-card p-1.5" aria-label="เลือกเดือน"></div>
+      <nav class="ui-card px-2.5 py-2" aria-label="เลือกเดือน">
+        <div class="flex items-center justify-between">
+          <button id="btnPrev" type="button" aria-label="เดือนก่อนหน้า" class="w-11 h-11 rounded-full hover:bg-slate-100 text-slate-600 text-lg font-bold disabled:opacity-30 disabled:hover:bg-transparent focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand">‹</button>
+          <div class="relative flex items-center">
+            <button id="btnMonth" type="button" aria-haspopup="true" aria-expanded="false"
+                    class="min-h-11 rounded-control px-3 py-2 font-bold focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand">
+              <span id="monthLabel">—</span> <span aria-hidden="true" class="text-slate-400 text-xs">▾</span>
+            </button>
+            <!-- รายการเดือนที่ระบบให้ดู: ย้อน 1 ถึงล่วงหน้า 6 เดือน (เจ้าหน้าที่ ±12) ตามวงที่เซิร์ฟเวอร์ส่งมา -->
+            <div id="monthPicker" class="hidden absolute left-1/2 -translate-x-1/2 top-full mt-2 z-20 w-60 max-h-[60vh] overflow-y-auto ui-card p-1.5" aria-label="เลือกเดือน"></div>
+          </div>
+          <button id="btnNext" type="button" aria-label="เดือนถัดไป" class="w-11 h-11 rounded-full hover:bg-slate-100 text-slate-600 text-lg font-bold disabled:opacity-30 disabled:hover:bg-transparent focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand">›</button>
         </div>
-        <button id="btnNext" type="button" aria-label="เดือนถัดไป" class="w-11 h-11 rounded-full hover:bg-slate-100 text-slate-600 text-lg font-bold disabled:opacity-30 disabled:hover:bg-transparent focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand">›</button>
+        <!-- ปุ่มลัด "กลับไปวันนี้" แสดงเฉพาะเมื่อดูเดือนอื่น หรือเลือกวันที่อื่นที่ไม่ใช่วันนี้ -->
+        <button id="btnToday" type="button" class="hidden mt-2 ui-btn-soft w-full text-[13px] gap-1.5">
+          <span aria-hidden="true">↩</span><span>กลับไปวันนี้</span>
+        </button>
       </nav>
 
-      <!-- ===== ปฏิทินย่อของเดือนที่ดู — จุดบอกวันที่มีรายการ แตะวันที่เพื่อเลื่อนลิสต์ไปหา ===== -->
-      <div id="miniCal" class="ui-card p-3"></div>
+      <!-- ===== ปฏิทินย่อของเดือนที่ดู — พับไว้บนมือถือเพื่อให้เห็นงานวันนี้ก่อน กางตลอดบนเดสก์ท็อป ===== -->
+      <div id="miniCal" class="ui-card px-3 py-2 lg:p-3"></div>
 
       <!-- ===== กรองงานของฉัน (โชว์เฉพาะโหมดเจ้าหน้าที่ที่รู้ชื่อผู้ดู) ===== -->
       <div id="mineBar" class="hidden">
@@ -177,6 +183,8 @@
     liffReady: false, // มี LIFF แอปของหน้านี้ให้ใช้
     enriching: false, // กำลังตรวจสิทธิ์และดึงข้อมูล Staff View ในฉากหลัง
     showPastDays: false, // กางวันที่ผ่านมาในเดือนปัจจุบัน (พับไว้เป็นค่าเริ่มต้น)
+    miniCalOpen: false,  // พับปฏิทินย่อไว้บนมือถือเป็นค่าเริ่มต้นเพื่อให้เห็นงานวันนี้ทันที (บน desktop กางตลอด)
+    selectedDate: '',    // 'yyyy-MM-dd' ที่เลือกจากปฏิทินย่อ (ว่าง = แสดงทั้งเดือน)
     expandedCards: new Set(), // การ์ดงานที่เปิดดูรายละเอียด/หมายเหตุอยู่
     currentData: null, // ข้อมูลเดือนล่าสุดที่กำลังแสดง (ใช้ re-render เมื่อสลับพับ/กาง)
   };
@@ -464,6 +472,16 @@
     $('btnNext').disabled = loading || atNewest;
     $('btnMonth').disabled = loading;
     $('btnRefresh').disabled = loading;
+    $('btnToday').disabled = loading;
+  }
+
+  // ปุ่มลัด "กลับไปวันนี้" แสดงเฉพาะเมื่อดูเดือนอื่น หรือเลือกวันอื่นที่ไม่ใช่วันนี้
+  function syncTodayButton_() {
+    const todayDate = state.today || todayStr();
+    const isCurrentMonth = !!(state.month && state.month === todayDate.slice(0, 7));
+    const hasNonTodaySelection = !!(state.selectedDate && state.selectedDate !== todayDate);
+    const showToday = !!state.month && (!isCurrentMonth || hasNonTodaySelection);
+    $('btnToday').classList.toggle('hidden', !showToday);
   }
 
   const DAY_SECTION_STYLES = {
@@ -667,41 +685,91 @@
     );
   }
 
-  // ปฏิทินย่อของเดือนที่ดู: จุดเขียว = มีงาน / จุดอำพัน = มีผู้ลา (เฉพาะโหมดเจ้าหน้าที่)
-  // วันที่มีรายการเป็นปุ่ม — แตะแล้วเลื่อนลิสต์ไปหา (section รายวันมี id d-YYYY-MM-DD)
+  // ปฏิทินย่อของเดือนที่ดู: จุดเขียว = งานตามตาราง / จุดอำพัน = ผู้ลาอนุมัติแล้ว (เฉพาะ Staff View)
+  // พับไว้บนมือถือหลังแถบสรุปรายเดือน (aria-expanded) และกางค้างบน desktop (lg:block)
   function renderMiniCalendar(byDate, leavesByDate, dates) {
     const [y, m] = state.month.split('-').map(Number);
     const firstDow = new Date(Date.UTC(y, m - 1, 1)).getUTCDay(); // 0 = อาทิตย์ (คอลัมน์แรก)
     const daysInMonth = new Date(Date.UTC(y, m, 0)).getUTCDate();
     const has = {};
+    let totalTasks = 0;
+    let totalLeaves = 0;
     dates.forEach(d => {
-      has[d] = { work: !!(byDate[d] || []).length, leave: !!(leavesByDate[d] || []).length };
+      const workCount = (byDate[d] || []).length;
+      const leaveCount = state.full ? (leavesByDate[d] || []).length : 0;
+      totalTasks += workCount;
+      totalLeaves += leaveCount;
+      has[d] = { work: workCount > 0, leave: leaveCount > 0 };
     });
+    const summaryText = state.full
+      ? (totalTasks + ' งาน · ' + totalLeaves + ' ลา')
+      : (totalTasks + ' งาน');
+    const expanded = !!state.miniCalOpen;
+
     let cells = '';
     for (let i = 0; i < firstDow; i++) cells += '<div aria-hidden="true"></div>';
     for (let d = 1; d <= daysInMonth; d++) {
       const date = state.month + '-' + pad(d);
       const info = has[date];
       const isToday = date === state.today;
-      const num = '<span class="text-[11px] leading-none">' + d + '</span>';
-      const dots = info
-        ? '<span class="flex gap-0.5 justify-center mt-0.5">' +
-            (info.work ? '<span class="w-1 h-1 rounded-full bg-primary"></span>' : '') +
-            (info.leave ? '<span class="w-1 h-1 rounded-full bg-amber-500"></span>' : '') +
+      const isSelected = state.selectedDate === date;
+      const num = '<span class="text-xs leading-none tabular-nums">' + d + '</span>';
+      const workDotClass = isSelected ? 'bg-white' : 'bg-brand';
+      const leaveDotClass = isSelected ? 'bg-amber-300' : 'bg-amber-500';
+      const dots = (info && (info.work || info.leave))
+        ? '<span class="flex gap-0.5 justify-center mt-1">' +
+            (info.work ? '<span class="w-1.5 h-1.5 rounded-full ' + workDotClass + '" aria-hidden="true"></span>' : '') +
+            (info.leave ? '<span class="w-1.5 h-1.5 rounded-full ' + leaveDotClass + '" aria-hidden="true"></span>' : '') +
           '</span>'
-        : '<span class="mt-0.5 block h-1"></span>'; // วันว่างก็เว้นแถวจุดไว้ให้สูงเท่ากัน
-      cells += info
-        ? '<button type="button" data-scroll="' + date + '" aria-label="' + escapeHtml(dayLabel(date)) + ' มีรายการ" ' +
-            'class="flex flex-col items-center justify-center rounded-control h-9 ' +
-              (isToday ? 'bg-brand-soft font-bold text-brand-strong' : 'hover:bg-slate-50') + '">' +
+        : '<span class="mt-1 block h-1.5"></span>'; // วันว่าง/วันเกิดอย่างเดียวก็เว้นแถวจุดไว้ให้สูงเท่ากัน
+      const btnStateClass = isSelected
+        ? 'bg-brand text-white font-bold ring-2 ring-brand/30'
+        : (isToday ? 'bg-brand-soft font-bold text-brand-strong' : 'hover:bg-slate-50 text-slate-800');
+      const ariaLabel = dayLabel(date) + (info ? ' มีรายการ' : '') + (isSelected ? ' กำลังเลือกอยู่' : '');
+      cells += (info || isSelected)
+        ? '<button id="cal-day-' + date + '" type="button" data-select-date="' + date + '" aria-pressed="' + (isSelected ? 'true' : 'false') + '"' +
+            (isSelected ? ' data-selected-date="true"' : '') +
+            ' aria-label="' + escapeHtml(ariaLabel) + '" ' +
+            'class="flex flex-col items-center justify-center rounded-control min-h-11 focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand ' +
+              btnStateClass + '">' +
             num + dots + '</button>'
-        : '<div class="flex flex-col items-center justify-center h-9 text-slate-300' +
+        : '<div class="flex flex-col items-center justify-center min-h-11 text-slate-300' +
             (isToday ? ' font-bold text-slate-500' : '') + '">' + num + dots + '</div>';
     }
+
+    const legendHtml =
+      '<div data-mini-cal-legend="true" class="mt-2.5 pt-2 border-t border-slate-100 flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px] text-slate-600">' +
+        '<span data-legend-item="task" class="inline-flex items-center gap-1.5">' +
+          '<span class="w-2 h-2 rounded-full bg-brand shrink-0" aria-hidden="true"></span>' +
+          '<span>งานตามตาราง</span>' +
+        '</span>' +
+        (state.full
+          ? '<span data-legend-item="leave" class="inline-flex items-center gap-1.5">' +
+              '<span class="w-2 h-2 rounded-full bg-amber-500 shrink-0" aria-hidden="true"></span>' +
+              '<span>ผู้ลาอนุมัติแล้ว</span>' +
+            '</span>'
+          : '') +
+      '</div>';
+
     $('miniCal').innerHTML =
-      '<div class="grid grid-cols-7 gap-0.5 text-center text-[10px] font-semibold text-slate-400 mb-1">' +
-        THAI_DAYS_SHORT.map(d => '<div>' + d + '</div>').join('') + '</div>' +
-      '<div class="grid grid-cols-7 gap-0.5">' + cells + '</div>';
+      '<button id="btnMiniCalToggle" type="button" data-mini-cal-toggle="true" aria-expanded="' + (expanded ? 'true' : 'false') + '" aria-controls="miniCalPanel" ' +
+              'class="w-full min-h-11 flex items-center justify-between gap-2 rounded-control px-1.5 py-1 text-left lg:hidden hover:bg-slate-50 transition-colors motion-reduce:transition-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand">' +
+        '<span class="min-w-0 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">' +
+          '<span class="text-sm font-bold text-slate-800">ปฏิทินเดือนนี้</span>' +
+          '<span data-mini-cal-summary="true" class="text-[13px] font-medium text-text-muted">' + escapeHtml(summaryText) + '</span>' +
+        '</span>' +
+        '<span class="shrink-0 text-[13px] font-semibold text-brand">' + (expanded ? 'ซ่อนปฏิทิน ▴' : 'ดูปฏิทิน ▾') + '</span>' +
+      '</button>' +
+      '<div class="hidden lg:flex items-center justify-between gap-2 pb-2 mb-2 border-b border-slate-100">' +
+        '<span class="text-sm font-bold text-slate-800">ปฏิทินเดือนนี้</span>' +
+        '<span data-mini-cal-desktop-summary="true" class="text-[13px] font-medium text-text-muted">' + escapeHtml(summaryText) + '</span>' +
+      '</div>' +
+      '<div id="miniCalPanel" data-mini-cal-panel="true" class="' + (expanded ? 'block' : 'hidden lg:block') + ' mt-2 pt-2 border-t border-slate-100 lg:mt-0 lg:pt-0 lg:border-t-0">' +
+        '<div class="grid grid-cols-7 gap-0.5 text-center text-xs font-semibold text-slate-400 mb-1">' +
+          THAI_DAYS_SHORT.map(d => '<div>' + d + '</div>').join('') + '</div>' +
+        '<div class="grid grid-cols-7 gap-0.5">' + cells + '</div>' +
+        legendHtml +
+      '</div>';
   }
 
   function renderDaySection(date, bucket, variant, filtering) {
@@ -785,10 +853,13 @@
     const ensureBucket = date => (dayBuckets[date] = dayBuckets[date] || { tasks: [], leaves: [], birthdays: [] });
 
     visibleItems.forEach(item => {
-      (itemsByDate[item.date] = itemsByDate[item.date] || []).push(item);
       const bucket = ensureBucket(item.date);
-      if (item.isBirthday) bucket.birthdays.push(item);
-      else bucket.tasks.push(item);
+      if (item.isBirthday) {
+        bucket.birthdays.push(item);
+      } else {
+        bucket.tasks.push(item);
+        (itemsByDate[item.date] = itemsByDate[item.date] || []).push(item);
+      }
     });
     // ผู้ลาถูกส่งมาเฉพาะมุมมองเจ้าหน้าที่ — วันที่มีแต่คนลาไม่มีงานก็ต้องมีหัวข้อวันโผล่ด้วย
     visibleLeaves.forEach(row => {
@@ -800,11 +871,32 @@
     return { filtering: filtering, dayBuckets: dayBuckets, itemsByDate: itemsByDate, leavesByDate: leavesByDate, dates: dates };
   }
 
-  function renderScheduleList_(data) {
-    const { filtering, dayBuckets, dates } = buildDayBuckets_(data);
+  function renderScheduleList_(data, prebuilt) {
+    const { filtering, dayBuckets, dates } = prebuilt || buildDayBuckets_(data);
     const isCurrentMonth = !!(state.today && state.month === state.today.slice(0, 7));
+    const selectedDate = (state.selectedDate && state.selectedDate.slice(0, 7) === state.month)
+      ? state.selectedDate
+      : '';
     let html = '';
-    if (isCurrentMonth) {
+    if (selectedDate) {
+      const variant = selectedDate === state.today
+        ? 'today'
+        : (isCurrentMonth && selectedDate < state.today ? 'past' : 'upcoming');
+      const bucket = dayBuckets[selectedDate];
+      const hasEntries = !!(bucket && (bucket.tasks.length + (state.full ? bucket.leaves.length + bucket.birthdays.length : 0) > 0));
+      const selectedBar =
+        '<div data-selected-day-bar="true" class="ui-alert ui-alert-info mb-4 flex flex-wrap items-center justify-between gap-2 py-2.5 text-[13px]">' +
+          '<span class="min-w-0 font-semibold">กำลังแสดงเฉพาะ · ' + escapeHtml(dayLabel(selectedDate)) + '</span>' +
+          '<button id="btnClearSelectedDate" type="button" data-clear-selected-date="true" ' +
+                  'class="ui-btn-soft min-h-11 shrink-0 px-3 py-2 text-[13px] whitespace-nowrap">ดูทั้งเดือน</button>' +
+        '</div>';
+      const selectedBody = (hasEntries || variant === 'today')
+        ? renderDaySection(selectedDate, bucket, variant, filtering)
+        : '<div class="ui-empty-state"><p class="text-text-muted text-sm">' +
+            (filtering ? 'ไม่มีงานที่คุณรับผิดชอบในวันที่เลือก' : 'ไม่มีรายการในวันที่เลือก') +
+          '</p></div>';
+      html = selectedBar + selectedBody;
+    } else if (isCurrentMonth) {
       const pastDates = dates.filter(d => d < state.today);
       const upcomingDates = dates.filter(d => d > state.today);
       const todayHtml = renderDaySection(state.today, dayBuckets[state.today], 'today', filtering);
@@ -826,12 +918,26 @@
     $('viewList').innerHTML = html;
   }
 
+  function renderMiniCalendarFromData_(data, prebuilt) {
+    const { itemsByDate, leavesByDate, dates } = prebuilt || buildDayBuckets_(data);
+    renderMiniCalendar(itemsByDate, leavesByDate, dates);
+  }
+
   function renderMonth(data) {
     state.currentData = data;
     showStatus('none');
-    const { itemsByDate, leavesByDate, dates } = buildDayBuckets_(data);
-    renderMiniCalendar(itemsByDate, leavesByDate, dates);
-    renderScheduleList_(data);
+    const buckets = buildDayBuckets_(data);
+    renderMiniCalendarFromData_(data, buckets);
+    renderScheduleList_(data, buckets);
+    syncTodayButton_();
+  }
+
+  function scrollToElement_(el) {
+    if (!el || typeof el.scrollIntoView !== 'function') return;
+    const reduced = typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    el.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'start' });
   }
 
   // ชิปกรอง "งานของฉัน": โชว์เฉพาะโหมดเจ้าหน้าที่ที่รู้ชื่อผู้ดู สถานะกด/หน้าตาอิง state.mine
@@ -1023,6 +1129,7 @@
     state.today = todayStr(); // คำนวณใหม่ทุกครั้ง — เปิดค้างข้ามเที่ยงคืนแล้วป้าย "วันนี้"/จุด scroll ต้องตามเวลาจริง
     state.month = month;
     state.showPastDays = false;
+    state.selectedDate = '';
     state.expandedCards.clear();
     state.currentData = null;
     if (state.enriching) {
@@ -1033,6 +1140,7 @@
     }
     toggleMonthPicker(false);
     $('monthLabel').textContent = monthLabel(month);
+    syncTodayButton_();
     updateNavState(true); // ปุ่มทุกปุ่มหรี่ลงทันทีที่เริ่มโหลด — เห็นชัดว่าคำสั่งถูกรับแล้ว
     showStatus('loading');
     try {
@@ -1108,6 +1216,26 @@
 
   $('btnPrev').addEventListener('click', function () { loadMonth(shiftMonth(state.month, -1)); });
   $('btnNext').addEventListener('click', function () { loadMonth(shiftMonth(state.month, 1)); });
+  $('btnToday').addEventListener('click', function () {
+    const targetMonth = todayMonth();
+    toggleMonthPicker(false);
+    const finishJump = function () {
+      const todayEl = state.today ? document.getElementById('d-' + state.today) : null;
+      scrollToElement_(todayEl);
+      const monthBtn = $('btnMonth');
+      if (monthBtn) monthBtn.focus();
+    };
+    if (state.month !== targetMonth) {
+      state.selectedDate = '';
+      return loadMonth(targetMonth).then(finishJump);
+    }
+    if (state.selectedDate) {
+      state.selectedDate = '';
+      if (state.currentData) renderMonth(state.currentData);
+      else syncTodayButton_();
+    }
+    finishJump();
+  });
   // รีเฟรช: ล้างเฉพาะ cache "ฝั่งหน้าเว็บ" ของเดือนที่ดูอยู่แล้วดึงใหม่ — ไม่มีพารามิเตอร์ขอให้
   // เซิร์ฟเวอร์ข้าม cache ของเขา (กันถูกยิงรัวกระทบโควตา) ข้อมูลสดที่สุดที่ได้จึงเท่ากับ
   // อายุ cache ฝั่งเซิร์ฟเวอร์ (≤5 นาที) — ต้องการของสดกว่านั้นให้เป็นฟีเจอร์ฝั่งผู้ดูแลเท่านั้น
@@ -1133,19 +1261,34 @@
       $('btnMonth').focus();
     }
   });
-  // แตะวันที่มีรายการในปฏิทินย่อ = เลื่อนลิสต์ไปหาวันนั้น (ถ้าเป็นวันที่ผ่านมาแล้วให้กางบล็อกก่อน)
+  // แตะวันที่มีรายการในปฏิทินย่อ = ไฮไลต์และกรองลิสต์เฉพาะวันนั้น (แตะซ้ำเพื่อยกเลิก)
   $('miniCal').addEventListener('click', function (e) {
-    const btn = e.target.closest('[data-scroll]');
-    if (!btn) return;
-    const targetDate = btn.dataset.scroll;
-    if (state.today && state.month === state.today.slice(0, 7) && targetDate < state.today && !state.showPastDays) {
-      state.showPastDays = true;
-      if (state.currentData) renderScheduleList_(state.currentData);
+    const toggleBtn = e.target.closest('[data-mini-cal-toggle]');
+    if (toggleBtn) {
+      state.miniCalOpen = !state.miniCalOpen;
+      if (state.currentData) renderMiniCalendarFromData_(state.currentData);
+      const nextToggle = $('btnMiniCalToggle');
+      if (nextToggle) nextToggle.focus();
+      return;
     }
-    const el = document.getElementById('d-' + targetDate);
-    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    const dateBtn = e.target.closest('[data-select-date]');
+    if (!dateBtn) return;
+    const targetDate = dateBtn.dataset.selectDate;
+    if (!targetDate) return;
+    state.selectedDate = state.selectedDate === targetDate ? '' : targetDate;
+    if (state.currentData) renderMonth(state.currentData);
+    const nextDateBtn = $('cal-day-' + targetDate);
+    if (nextDateBtn) nextDateBtn.focus();
   });
   $('viewList').addEventListener('click', function (e) {
+    const clearDateBtn = e.target.closest('[data-clear-selected-date]');
+    if (clearDateBtn) {
+      state.selectedDate = '';
+      if (state.currentData) renderMonth(state.currentData);
+      const monthBtn = $('btnMonth');
+      if (monthBtn) monthBtn.focus();
+      return;
+    }
     const pastBtn = e.target.closest('[data-past-toggle]');
     if (pastBtn) {
       state.showPastDays = !state.showPastDays;

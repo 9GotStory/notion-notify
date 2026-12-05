@@ -280,8 +280,33 @@ async function run() {
     ui.state.mine = false;
     ui.state.enriching = false;
     ui.state.showPastDays = false;
+    ui.state.miniCalOpen = false;
+    ui.state.selectedDate = '';
     ui.state.expandedCards.clear();
     ui.state.currentData = null;
+  }
+
+  function createFixedDateClass(RealDate, isoTimestamp) {
+    const fixedMs = RealDate.parse(isoTimestamp);
+    return class FixedBangkokDate extends RealDate {
+      constructor(...args) {
+        if (args.length === 0) super(fixedMs);
+        else super(...args);
+      }
+      static now() {
+        return fixedMs;
+      }
+    };
+  }
+
+  function makeFakeDateBtn(date) {
+    const btn = {
+      dataset: { selectDate: date },
+      closest(selector) {
+        return selector === '[data-select-date]' ? btn : null;
+      },
+    };
+    return btn;
   }
 
   // --------------------------------------------------------
@@ -2671,6 +2696,508 @@ async function run() {
       publicFailures.length === 0,
       'SCHED-UI-17D Public View redaction failed: ' +
         publicFailures.join('; ')
+    );
+  }
+
+  // --------------------------------------------------------
+  // SCHED-UI-18A:
+  //
+  // Mini-calendar starts collapsed on mobile behind a
+  // month-summary toggle bar (aria-expanded) showing monthly
+  // task/leave totals while staying expanded on desktop
+  // (lg:block), toggles open/closed with focus return, and
+  // renders an explicit color legend (green for Scheduled Task;
+  // amber for Approved Leave shown only in Staff View).
+  // --------------------------------------------------------
+  {
+    const miniCalFailures = [];
+    const sampleMonth = '2027-05';
+    const originalIsLoggedIn = context.liff.isLoggedIn;
+    const originalGetAccessToken = context.liff.getAccessToken;
+
+    try {
+      // Case 1: Public View -> collapsed on mobile, task-only summary & task-only legend
+      resetScheduleState();
+      context.liff.isLoggedIn = () => false;
+      context.liff.getAccessToken = () => '';
+
+      fetchImpl = async () => okScheduleResponse(sampleMonth, {
+        full: false,
+        viewMonths: { back: -1, fwd: 6 },
+        items: [
+          { date: '2027-05-04', time: '09:00', title: 'ประชุมทีม' },
+          { date: '2027-05-12', time: 'ทั้งวัน', title: 'อบรมประจำเดือน' },
+          { date: '2027-05-12', time: 'ทั้งวัน', title: '🎂 วันเกิด สมชาย', isBirthday: true },
+        ],
+        leaves: [
+          { date: '2027-05-04', name: 'สมชาย', type: 'ลาพักผ่อน', range: '', period: '' },
+        ],
+      });
+
+      await ui.loadMonth(sampleMonth);
+
+      const miniCal = document.getElementById('miniCal');
+      let calHtml = miniCal.innerHTML;
+
+      const toggleMatch = calHtml.match(/<button[^>]*data-mini-cal-toggle="true"[^>]*>[\s\S]*?<\/button>/);
+      const toggleHtml = toggleMatch ? toggleMatch[0] : '';
+      if (!toggleHtml) {
+        miniCalFailures.push('mini-calendar must render a month-summary toggle button (data-mini-cal-toggle="true")');
+      } else {
+        if (!toggleHtml.includes('aria-expanded="false"')) {
+          miniCalFailures.push('mini-calendar toggle must start collapsed on mobile (aria-expanded="false")');
+        }
+        if (!toggleHtml.includes('aria-controls="miniCalPanel"')) {
+          miniCalFailures.push('mini-calendar toggle must link aria-controls="miniCalPanel"');
+        }
+        if (!toggleHtml.includes('min-h-11')) {
+          miniCalFailures.push('mini-calendar toggle must meet 44px touch target (min-h-11)');
+        }
+        if (!toggleHtml.includes('2 งาน')) {
+          miniCalFailures.push('Public View month-summary toggle must show task count (2 งาน); got=' + toggleHtml);
+        }
+        if (toggleHtml.includes('ลา')) {
+          miniCalFailures.push('Public View month-summary toggle must not mention leave counts');
+        }
+      }
+
+      const panelCollapsedMatch = calHtml.match(/<div[^>]*id="miniCalPanel"[^>]*>/);
+      const panelCollapsedTag = panelCollapsedMatch ? panelCollapsedMatch[0] : '';
+      if (!panelCollapsedTag || !/\bhidden\b/.test(panelCollapsedTag) || !panelCollapsedTag.includes('lg:block')) {
+        miniCalFailures.push('miniCalPanel must start hidden on mobile and expanded on desktop (hidden lg:block); tag=' + panelCollapsedTag);
+      }
+
+      if (!calHtml.includes('data-mini-cal-legend="true"') || !calHtml.includes('data-legend-item="task"')) {
+        miniCalFailures.push('mini-calendar must render a color legend with Scheduled Task entry');
+      }
+      if (calHtml.includes('data-legend-item="leave"') || calHtml.includes('bg-amber-500')) {
+        miniCalFailures.push('Public View mini-calendar must not show Approved Leave legend item or amber leave dots');
+      }
+
+      // Expand & collapse toggle with keyboard focus return
+      if (typeof miniCal.listeners.click !== 'function') {
+        miniCalFailures.push('miniCal must attach a click listener for toggle interaction');
+      } else {
+        const toggleFocusEl = document.getElementById('btnMiniCalToggle');
+        let toggleFocusCalls = 0;
+        const originalFocus = toggleFocusEl.focus;
+        toggleFocusEl.focus = () => { toggleFocusCalls += 1; };
+
+        const fakeToggleBtn = {
+          dataset: { miniCalToggle: 'true' },
+          closest(selector) {
+            return selector === '[data-mini-cal-toggle]' ? fakeToggleBtn : null;
+          },
+        };
+        miniCal.listeners.click({ target: fakeToggleBtn });
+        toggleFocusEl.focus = originalFocus;
+        calHtml = miniCal.innerHTML;
+
+        if (toggleFocusCalls !== 1) {
+          miniCalFailures.push('toggling mini-calendar must restore focus to btnMiniCalToggle');
+        }
+        const expandedToggleMatch = calHtml.match(/<button[^>]*data-mini-cal-toggle="true"[^>]*>[\s\S]*?<\/button>/);
+        if (!expandedToggleMatch || !expandedToggleMatch[0].includes('aria-expanded="true"')) {
+          miniCalFailures.push('clicking mini-calendar toggle must set aria-expanded="true"');
+        }
+        const expandedPanelMatch = calHtml.match(/<div[^>]*id="miniCalPanel"[^>]*>/);
+        if (!expandedPanelMatch || /\bhidden\b/.test(expandedPanelMatch[0])) {
+          miniCalFailures.push('clicking mini-calendar toggle must reveal miniCalPanel on mobile; tag=' + (expandedPanelMatch && expandedPanelMatch[0]));
+        }
+
+        // Collapse again
+        miniCal.listeners.click({ target: fakeToggleBtn });
+        calHtml = miniCal.innerHTML;
+        const recollapsedPanelMatch = calHtml.match(/<div[^>]*id="miniCalPanel"[^>]*>/);
+        if (!recollapsedPanelMatch || !/\bhidden\b/.test(recollapsedPanelMatch[0])) {
+          miniCalFailures.push('clicking mini-calendar toggle again must collapse miniCalPanel');
+        }
+      }
+
+      // Case 2: Staff View -> shows both task and leave totals, green & amber legend items
+      resetScheduleState();
+      ui.state.liffReady = true;
+      context.liff.isLoggedIn = () => true;
+      context.liff.getAccessToken = () => 'staff-minical-token';
+
+      fetchImpl = async () => okScheduleResponse(sampleMonth, {
+        full: true,
+        viewer: 'สมหญิง',
+        viewMonths: { back: -12, fwd: 12 },
+        items: [
+          { date: '2027-05-04', time: '09:00', title: 'ประชุมทีม' },
+          { date: '2027-05-12', time: 'ทั้งวัน', title: 'อบรมประจำเดือน' },
+          { date: '2027-05-20', time: 'ทั้งวัน', title: '🎂 วันเกิด สมชาย', isBirthday: true },
+        ],
+        leaves: [
+          { date: '2027-05-04', name: 'สมชาย', type: 'ลาพักผ่อน', range: '', period: '' },
+          { date: '2027-05-18', name: 'สมหญิง', type: 'ลากิจ', range: '', period: 'ครึ่งวันเช้า' },
+        ],
+      });
+
+      await ui.loadMonth(sampleMonth);
+      calHtml = miniCal.innerHTML;
+
+      const staffToggleMatch = calHtml.match(/<button[^>]*data-mini-cal-toggle="true"[^>]*>[\s\S]*?<\/button>/);
+      const staffToggleHtml = staffToggleMatch ? staffToggleMatch[0] : '';
+      if (!staffToggleHtml.includes('2 งาน') || !staffToggleHtml.includes('2 ลา')) {
+        miniCalFailures.push('Staff View month-summary toggle must show both task and leave totals (2 งาน, 2 ลา); got=' + staffToggleHtml);
+      }
+      if (!calHtml.includes('data-legend-item="task"') || !calHtml.includes('data-legend-item="leave"')) {
+        miniCalFailures.push('Staff View mini-calendar legend must show both Scheduled Task (green) and Approved Leave (amber) items');
+      }
+      if (!calHtml.includes('bg-amber-500')) {
+        miniCalFailures.push('Staff View mini-calendar must render amber dot indicator for Approved Leaves');
+      }
+      const bdayOnlyBtnMatch = calHtml.match(/<button[^>]*data-select-date="2027-05-20"[^>]*>[\s\S]*?<\/button>/);
+      if (!bdayOnlyBtnMatch || !bdayOnlyBtnMatch[0].includes('h-1.5')) {
+        miniCalFailures.push('birthday-only date cell must preserve fixed dot-row spacer height (h-1.5); got=' + (bdayOnlyBtnMatch && bdayOnlyBtnMatch[0]));
+      }
+    } finally {
+      context.liff.isLoggedIn = originalIsLoggedIn;
+      context.liff.getAccessToken = originalGetAccessToken;
+      resetScheduleState();
+    }
+
+    assert(
+      miniCalFailures.length === 0,
+      'SCHED-UI-18A collapsible mini-calendar & color legend failed: ' +
+        miniCalFailures.join('; ')
+    );
+  }
+
+  // --------------------------------------------------------
+  // SCHED-UI-18B:
+  //
+  // Tapping a date with entries highlights it in the
+  // mini-calendar, filters the list to that single day with a
+  // one-tap "view whole month" reset, immediately displays
+  // past-day entries without manually expanding the past-days
+  // drawer, supports tapping again to clear, handles empty
+  // filtered single-day states gracefully, and clears on
+  // month switch.
+  // --------------------------------------------------------
+  {
+    const selectFailures = [];
+    const RealDate = context.Date;
+    const originalIsLoggedIn = context.liff.isLoggedIn;
+    const originalGetAccessToken = context.liff.getAccessToken;
+
+    context.Date = createFixedDateClass(RealDate, '2026-12-15T03:00:00Z'); // 2026-12-15 10:00 Asia/Bangkok
+    context.liff.isLoggedIn = () => true;
+    context.liff.getAccessToken = () => 'staff-select-token';
+
+    const makeFakeClearBtn = () => {
+      const btn = {
+        dataset: { clearSelectedDate: 'true' },
+        closest(selector) {
+          return selector === '[data-clear-selected-date]' ? btn : null;
+        },
+      };
+      return btn;
+    };
+
+    try {
+      resetScheduleState();
+      ui.state.liffReady = true;
+
+      fetchImpl = async (url, options) => {
+        const body = JSON.parse(options.body);
+        if (body.month === '2026-12') {
+          return okScheduleResponse('2026-12', {
+            full: true,
+            viewer: 'สมหญิง',
+            viewMonths: { back: -12, fwd: 12 },
+            items: [
+              { date: '2026-12-03', time: '09:00', title: 'ประชุมต้นเดือน', assignees: 'สมชาย' },
+              { date: '2026-12-10', time: '10:00', title: 'ตรวจเอกสาร', assignees: 'สมชาย' },
+              { date: '2026-12-15', time: '09:30', title: 'ประชุมวันนี้', assignees: 'สมหญิง' },
+              { date: '2026-12-20', time: '14:00', title: 'วางแผนปีหน้า', assignees: 'สมชาย' },
+            ],
+            leaves: [
+              { date: '2026-12-10', name: 'สมชาย', type: 'ลาพักผ่อน', range: '', period: '' },
+            ],
+          });
+        }
+        return okScheduleResponse(body.month, {
+          full: true,
+          viewer: 'สมหญิง',
+          viewMonths: { back: -12, fwd: 12 },
+          items: [
+            { date: body.month + '-05', time: '09:00', title: 'งานเดือนถัดไป', assignees: 'สมหญิง' },
+          ],
+        });
+      };
+
+      await ui.loadMonth('2026-12');
+
+      const miniCal = document.getElementById('miniCal');
+      const viewList = document.getElementById('viewList');
+
+      if (!miniCal.innerHTML.includes('data-select-date="2026-12-20"')) {
+        selectFailures.push('mini-calendar date buttons must use data-select-date="YYYY-MM-DD"');
+      }
+      if (viewList.innerHTML.includes('data-selected-day-bar="true"')) {
+        selectFailures.push('full month view must not show selected-day reset bar when no date is selected');
+      }
+
+      // 1. Tap upcoming date 2026-12-20 -> highlights in miniCal & filters list to single day
+      const focusTarget20 = document.getElementById('cal-day-2026-12-20');
+      let focusCalls20 = 0;
+      const origFocus20 = focusTarget20.focus;
+      focusTarget20.focus = () => { focusCalls20 += 1; };
+      miniCal.listeners.click({ target: makeFakeDateBtn('2026-12-20') });
+      focusTarget20.focus = origFocus20;
+
+      if (focusCalls20 !== 1) {
+        selectFailures.push('selecting a date in mini-calendar must restore focus to the selected date button');
+      }
+      const btn20Match = miniCal.innerHTML.match(/<button[^>]*data-select-date="2026-12-20"[^>]*>/);
+      if (!btn20Match || !btn20Match[0].includes('aria-pressed="true"') || !btn20Match[0].includes('data-selected-date="true"')) {
+        selectFailures.push('selected date button must be highlighted with aria-pressed="true" and data-selected-date="true"; tag=' + (btn20Match && btn20Match[0]));
+      }
+      if (!viewList.innerHTML.includes('data-selected-day-bar="true"') || !viewList.innerHTML.includes('data-clear-selected-date="true"')) {
+        selectFailures.push('single-day filter must render a selected-day bar with one-tap "view whole month" control');
+      }
+      if (!viewList.innerHTML.includes('วางแผนปีหน้า')) {
+        selectFailures.push('single-day filter must display entries for the selected date (2026-12-20)');
+      }
+      if (viewList.innerHTML.includes('ประชุมวันนี้') || viewList.innerHTML.includes('ประชุมต้นเดือน') || viewList.innerHTML.includes('data-past-toggle="true"')) {
+        selectFailures.push('single-day filter must exclude other days and the past-days drawer');
+      }
+
+      // 2. Tap past date 2026-12-10 while showPastDays is false -> auto-reveals immediately
+      miniCal.listeners.click({ target: makeFakeDateBtn('2026-12-10') });
+
+      const btn10Match = miniCal.innerHTML.match(/<button[^>]*data-select-date="2026-12-10"[^>]*>/);
+      const btn20After = miniCal.innerHTML.match(/<button[^>]*data-select-date="2026-12-20"[^>]*>/);
+      if (!btn10Match || !btn10Match[0].includes('aria-pressed="true"')) {
+        selectFailures.push('tapping past date 2026-12-10 must highlight it in mini-calendar');
+      }
+      if (!btn20After || !btn20After[0].includes('aria-pressed="false"')) {
+        selectFailures.push('selecting a new date must clear highlight from the previously selected date');
+      }
+      if (!viewList.innerHTML.includes('ตรวจเอกสาร') || !viewList.innerHTML.includes('สมชาย')) {
+        selectFailures.push('tapping past date 2026-12-10 must immediately display its task and leave entries');
+      }
+      if (viewList.innerHTML.includes('id="pastDaysPanel"') || viewList.innerHTML.includes('data-past-toggle="true"')) {
+        selectFailures.push('past date single-day view must display directly without requiring past-days drawer expansion');
+      }
+
+      // 3. One-tap "view whole month" reset clears filter, restores focus & returns to full month (past days still collapsed)
+      const monthFocusEl = document.getElementById('btnMonth');
+      let clearFocusCalls = 0;
+      const origMonthFocus = monthFocusEl.focus;
+      monthFocusEl.focus = () => { clearFocusCalls += 1; };
+      viewList.listeners.click({ target: makeFakeClearBtn() });
+      monthFocusEl.focus = origMonthFocus;
+
+      if (clearFocusCalls !== 1) {
+        selectFailures.push('clearing selected date must restore keyboard focus to btnMonth');
+      }
+
+      if (miniCal.innerHTML.includes('data-selected-date="true"') || miniCal.innerHTML.includes('aria-pressed="true"')) {
+        selectFailures.push('one-tap full-month reset must clear selected date highlight in mini-calendar');
+      }
+      if (viewList.innerHTML.includes('data-selected-day-bar="true"')) {
+        selectFailures.push('one-tap full-month reset must remove selected-day bar');
+      }
+      if (!viewList.innerHTML.includes('ประชุมวันนี้') || !viewList.innerHTML.includes('วางแผนปีหน้า')) {
+        selectFailures.push('one-tap full-month reset must restore Today spotlight and upcoming days');
+      }
+      const pastToggleAfterReset = viewList.innerHTML.match(/<button[^>]*data-past-toggle="true"[^>]*>/);
+      if (!pastToggleAfterReset || !pastToggleAfterReset[0].includes('aria-expanded="false"')) {
+        selectFailures.push('returning to full month after inspecting a past date must keep past-days drawer collapsed');
+      }
+
+      // 4. Tapping the same selected date a second time toggles selection off
+      miniCal.listeners.click({ target: makeFakeDateBtn('2026-12-20') });
+      miniCal.listeners.click({ target: makeFakeDateBtn('2026-12-20') });
+      if (viewList.innerHTML.includes('data-selected-day-bar="true"') || !viewList.innerHTML.includes('ประชุมวันนี้')) {
+        selectFailures.push('tapping the already-selected date must toggle off single-day filter');
+      }
+
+      // 5. Filtering with btnMine while a date with no viewer tasks is selected keeps reset control visible
+      miniCal.listeners.click({ target: makeFakeDateBtn('2026-12-20') });
+      document.getElementById('btnMine').listeners.click();
+      if (!viewList.innerHTML.includes('data-clear-selected-date="true"') || !viewList.innerHTML.includes('ไม่มี')) {
+        selectFailures.push('empty single-day filtered view must show an empty message and keep the "view whole month" reset control');
+      }
+      document.getElementById('btnMine').listeners.click();
+
+      // 6. Switching months clears selectedDate
+      await ui.loadMonth('2027-01');
+      if (ui.state.selectedDate !== '' || viewList.innerHTML.includes('data-selected-day-bar="true"')) {
+        selectFailures.push('switching months must clear single-day selection');
+      }
+    } finally {
+      context.Date = RealDate;
+      context.liff.isLoggedIn = originalIsLoggedIn;
+      context.liff.getAccessToken = originalGetAccessToken;
+      resetScheduleState();
+    }
+
+    assert(
+      selectFailures.length === 0,
+      'SCHED-UI-18B single-day selection & past-day reveal failed: ' +
+        selectFailures.join('; ')
+    );
+  }
+
+  // --------------------------------------------------------
+  // SCHED-UI-18C:
+  //
+  // A contextual "Today" shortcut button (#btnToday) appears
+  // only when viewing a non-current month or a non-today
+  // selected date, stays hidden in the current month when no
+  // non-today date is selected, and returns to the current
+  // month with single-day selection cleared in one tap.
+  // --------------------------------------------------------
+  {
+    const todayFailures = [];
+    const RealDate = context.Date;
+    const originalMatchMedia = context.window.matchMedia;
+
+    context.Date = createFixedDateClass(RealDate, '2026-12-15T03:00:00Z'); // 2026-12-15 10:00 Asia/Bangkok
+
+    try {
+      const btnTodayTagMatch = html.match(/<button[^>]*id="btnToday"[^>]*>/);
+      if (!btnTodayTagMatch) {
+        todayFailures.push('markup must include contextual Today shortcut button (id="btnToday")');
+      } else {
+        if (!btnTodayTagMatch[0].includes('type="button"')) {
+          todayFailures.push('btnToday must declare type="button"');
+        }
+        if (!btnTodayTagMatch[0].includes('hidden')) {
+          todayFailures.push('btnToday must start hidden by default in HTML');
+        }
+      }
+
+      resetScheduleState();
+      let fetchCount = 0;
+
+      fetchImpl = async (url, options) => {
+        fetchCount += 1;
+        const body = JSON.parse(options.body);
+        if (body.month === '2026-12') {
+          return okScheduleResponse('2026-12', {
+            viewMonths: { back: -1, fwd: 6 },
+            items: [
+              { date: '2026-12-10', time: '10:00', title: 'งานที่ผ่านมา' },
+              { date: '2026-12-15', time: '09:30', title: 'ประชุมวันนี้' },
+              { date: '2026-12-22', time: '14:00', title: 'งานปลายเดือน' },
+            ],
+          });
+        }
+        return okScheduleResponse(body.month, {
+          viewMonths: { back: -1, fwd: 6 },
+          items: [
+            { date: body.month + '-08', time: '09:00', title: 'งานเดือนอื่น' },
+          ],
+        });
+      };
+
+      await ui.loadMonth('2026-12');
+      await flushAsync();
+
+      const btnToday = document.getElementById('btnToday');
+      const miniCal = document.getElementById('miniCal');
+      const viewList = document.getElementById('viewList');
+
+      // 1. Current month, no date selected -> hidden
+      if (!btnToday.classList.contains('hidden')) {
+        todayFailures.push('btnToday must be hidden when viewing current month with no date selected');
+      }
+
+      // 2. Current month, Today (2026-12-15) selected -> stays hidden
+      miniCal.listeners.click({ target: makeFakeDateBtn('2026-12-15') });
+      if (!btnToday.classList.contains('hidden')) {
+        todayFailures.push('btnToday must remain hidden when Today itself is selected in the current month');
+      }
+
+      // 3. Current month, non-today date (2026-12-10) selected -> visible
+      miniCal.listeners.click({ target: makeFakeDateBtn('2026-12-10') });
+      if (btnToday.classList.contains('hidden')) {
+        todayFailures.push('btnToday must appear when a non-today date is selected in the current month');
+      }
+
+      // Clicking btnToday in current month clears selection without extra fetch & hides btnToday
+      if (typeof btnToday.listeners.click !== 'function') {
+        todayFailures.push('btnToday must attach a click listener');
+      } else {
+        const countBefore = fetchCount;
+        await btnToday.listeners.click();
+        if (fetchCount !== countBefore) {
+          todayFailures.push('clicking btnToday in the current month should clear selection from cached data without refetching');
+        }
+        if (ui.state.selectedDate !== '') {
+          todayFailures.push('clicking btnToday must clear single-day selection');
+        }
+        if (!btnToday.classList.contains('hidden')) {
+          todayFailures.push('btnToday must hide after returning to full current-month view');
+        }
+        if (!viewList.innerHTML.includes('ประชุมวันนี้') || viewList.innerHTML.includes('data-selected-day-bar="true"')) {
+          todayFailures.push('clicking btnToday must restore Today spotlight and clear selected-day bar');
+        }
+      }
+
+      // 4. Non-current month (2027-01) -> visible, even with a date selected in that month
+      await ui.loadMonth('2027-01');
+      if (btnToday.classList.contains('hidden')) {
+        todayFailures.push('btnToday must appear when viewing a non-current month (2027-01)');
+      }
+
+      miniCal.listeners.click({ target: makeFakeDateBtn('2027-01-08') });
+      if (btnToday.classList.contains('hidden')) {
+        todayFailures.push('btnToday must stay visible when a date is selected in a non-current month');
+      }
+
+      // Clicking btnToday from non-current month returns to 2026-12, scrolls to Today (respecting reduced motion), and restores focus
+      if (typeof btnToday.listeners.click === 'function') {
+        const todaySectionEl = document.getElementById('d-2026-12-15');
+        const monthBtnEl = document.getElementById('btnMonth');
+        const scrollCalls = [];
+        let todayFocusCalls = 0;
+        const origScroll = todaySectionEl.scrollIntoView;
+        const origMonthFocus = monthBtnEl.focus;
+        todaySectionEl.scrollIntoView = opts => { scrollCalls.push(opts); };
+        monthBtnEl.focus = () => { todayFocusCalls += 1; };
+        context.window.matchMedia = query => ({ matches: query === '(prefers-reduced-motion: reduce)' });
+
+        await btnToday.listeners.click();
+        todaySectionEl.scrollIntoView = origScroll;
+        monthBtnEl.focus = origMonthFocus;
+
+        if (ui.state.month !== '2026-12') {
+          todayFailures.push('clicking btnToday from another month must navigate back to current month (2026-12); got=' + ui.state.month);
+        }
+        if (ui.state.selectedDate !== '') {
+          todayFailures.push('clicking btnToday from another month must clear single-day selection');
+        }
+        if (!btnToday.classList.contains('hidden')) {
+          todayFailures.push('btnToday must hide once back on the current month');
+        }
+        if (!viewList.innerHTML.includes('ประชุมวันนี้') || viewList.innerHTML.includes('งานเดือนอื่น')) {
+          todayFailures.push('clicking btnToday from another month must render current month Today schedule');
+        }
+        if (scrollCalls.length !== 1 || scrollCalls[0].behavior !== 'auto') {
+          todayFailures.push('clicking btnToday from another month must scroll to Today section honoring prefers-reduced-motion; calls=' + JSON.stringify(scrollCalls));
+        }
+        if (todayFocusCalls !== 1) {
+          todayFailures.push('clicking btnToday must restore keyboard focus to btnMonth after btnToday hides');
+        }
+      }
+    } finally {
+      if (originalMatchMedia === undefined) delete context.window.matchMedia;
+      else context.window.matchMedia = originalMatchMedia;
+      context.Date = RealDate;
+      resetScheduleState();
+    }
+
+    assert(
+      todayFailures.length === 0,
+      'SCHED-UI-18C contextual Today shortcut failed: ' +
+        todayFailures.join('; ')
     );
   }
 
