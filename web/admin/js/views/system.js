@@ -31,9 +31,20 @@ AdminViews.system = {
 
       '<section class="ui-card ui-card-body mb-4 space-y-5" aria-labelledby="systemNotifyTitle">' +
       '<div><p id="systemNotifyTitle" class="ui-section-title">การแจ้งเตือนและการเก็บประวัติ</p></div>' +
-      '<div><label for="f-time" class="ui-label">เวลาแจ้งเตือนทุกเช้า</label>' +
-      '<input type="time" id="f-time" class="ui-field">' +
-      '<p class="ui-help">หลังเปลี่ยนเวลา ให้กดเมนู "ติดตั้ง/อัปเดตเวลาส่งอัตโนมัติ" ใน Google Sheet</p></div>' +
+      '<div><label for="f-time-hour" class="ui-label">เวลาส่งข้อความเช้าปกติ (เวลาไทย 24 ชม.)</label>' +
+      this.timeSelectorHtml_('f-time', 'เวลาส่งข้อความเช้าปกติ') +
+      '<p id="f-time-error" class="mt-1.5 hidden text-[13px] font-medium text-danger" role="alert"></p>' +
+      '<p class="ui-help">เวลาไทย 24 ชม. (HH:mm) · ระบบตรวจช่วงเช้าทุก 15 นาทีและส่งไม่ช้ากว่าเวลานี้ (หากเพิ่งเปิดใช้งานหรืออัปเกรดจากรุ่นเดิม ให้กดเมนู "ติดตั้ง/อัปเดตเวลาส่งอัตโนมัติ" ใน Google Sheet)</p></div>' +
+      '<div><label for="f-lead-hours" class="ui-label">ดึงเวลาส่งขึ้นก่อนงานแรกที่มีเวลา (Lead Time)</label>' +
+      '<div class="relative"><input type="number" id="f-lead-hours" min="' + UI.NOTIFY_TIMING_DEFAULTS.minLeadHours +
+      '" max="' + UI.NOTIFY_TIMING_DEFAULTS.maxLeadHours + '" step="1" inputmode="numeric" ' +
+      'class="ui-field pr-20"><span class="absolute right-3 top-3 text-sm text-text-muted">ชั่วโมง</span></div>' +
+      '<p id="f-lead-hours-error" class="mt-1.5 hidden text-[13px] font-medium text-danger" role="alert"></p>' +
+      '<p class="ui-help">ใส่ 0–12 ชั่วโมง (ค่าแนะนำ 2 ชม.) · ใส่ 0 หรือเว้นว่าง = ปิดการดึงเวลาขึ้น ระบบจะส่งตามเวลาปกติทุกวัน</p></div>' +
+      '<div><label for="f-earliest-hour" class="ui-label">เวลาส่งเช้าสุดในวันเดียวกัน (เวลาไทย 24 ชม.)</label>' +
+      this.timeSelectorHtml_('f-earliest', 'เวลาส่งเช้าสุด') +
+      '<p id="f-earliest-error" class="mt-1.5 hidden text-[13px] font-medium text-danger" role="alert"></p>' +
+      '<p class="ui-help">เวลาไทย 24 ชม. (HH:mm) · ใช้เมื่อตั้งค่า Lead Time 1–12 ชม. และต้องไม่เกินเวลาส่งข้อความเช้าปกติ เพื่อไม่ให้ส่งข้ามคืน</p></div>' +
       '<div><label for="f-log-retention" class="ui-label">เก็บประวัติ Logs</label>' +
       '<div class="relative"><input type="number" id="f-log-retention" min="30" max="3650" step="1" inputmode="numeric" ' +
       'class="ui-field pr-14"><span class="absolute right-3 top-3 text-sm text-slate-400">วัน</span></div>' +
@@ -105,8 +116,16 @@ AdminViews.system = {
     if (!UI.$('f-enabled')) return; // ฟอร์มไม่อยู่แล้ว (หน้าถูกเปลี่ยน)
     s = s || {};
     this.settingsVersion = s._version || '';
+    this.clearTimingErrors_();
+    const defaults = UI.NOTIFY_TIMING_DEFAULTS;
+    const defaultTime = UI.normalizeTime24(s.notify_time) || defaults.defaultTime;
+    const defaultEarliest = UI.defaultEarliestNotifyTime(defaultTime);
     UI.$('f-enabled').checked = String(s.enabled).toUpperCase() === 'TRUE';
-    UI.$('f-time').value = this.normalizeTimeForInput_(s.notify_time);
+    this.setTimeControl_('f-time', defaultTime, defaults.defaultTime);
+    UI.$('f-lead-hours').value = s.notify_lead_hours === undefined
+      ? String(defaults.leadHours)
+      : String(s.notify_lead_hours).trim();
+    this.setTimeControl_('f-earliest', s.notify_earliest_time, defaultEarliest);
     UI.$('f-log-retention').value = /^\d+$/.test(String(s.logs_retention_days || '')) ? s.logs_retention_days : '90';
     UI.$('f-calendar').value = s.notion_database_id || '';
     UI.$('f-group').value = s.line_group_id || '';
@@ -114,11 +133,55 @@ AdminViews.system = {
     this.setFormat(String(s.message_format || 'text').toLowerCase());
   },
 
-  normalizeTimeForInput_(value) {
-    const text = String(value == null ? '' : value).trim();
-    const match = text.match(/^(\d{1,2}):([0-5]\d)(?::[0-5]\d(?:\.\d{1,3})?)?$/);
-    if (!match || Number(match[1]) > 23) return '08:30';
-    return String(Number(match[1])).padStart(2, '0') + ':' + match[2];
+  timeOptionsHtml_(max) {
+    let html = '';
+    for (let i = 0; i <= max; i++) {
+      const padded = String(i).padStart(2, '0');
+      html += '<option value="' + padded + '">' + padded + '</option>';
+    }
+    return html;
+  },
+
+  timeSelectorHtml_(prefix, labelText) {
+    return '<div class="flex items-center gap-2">' +
+      '<select id="' + prefix + '-hour" class="ui-field font-mono text-center" aria-label="ชั่วโมง ' + labelText + ' (00-23)">' +
+      this.timeOptionsHtml_(23) + '</select>' +
+      '<span class="text-sm font-semibold text-text-muted" aria-hidden="true">:</span>' +
+      '<select id="' + prefix + '-minute" class="ui-field font-mono text-center" aria-label="นาที ' + labelText + ' (00-59)">' +
+      this.timeOptionsHtml_(59) + '</select>' +
+      '<span class="shrink-0 text-sm text-text-muted">น.</span>' +
+      '</div>';
+  },
+
+  setTimeControl_(prefix, value, fallback) {
+    const normalized = UI.normalizeTime24(value) || fallback || UI.NOTIFY_TIMING_DEFAULTS.defaultTime;
+    const parts = normalized.split(':');
+    const hourEl = UI.$(prefix + '-hour');
+    const minuteEl = UI.$(prefix + '-minute');
+    if (hourEl) hourEl.value = parts[0];
+    if (minuteEl) minuteEl.value = parts[1];
+  },
+
+  readTimeControl_(prefix) {
+    const hourEl = UI.$(prefix + '-hour');
+    const minuteEl = UI.$(prefix + '-minute');
+    const hh = String((hourEl && hourEl.value) || '').trim();
+    const mm = String((minuteEl && minuteEl.value) || '').trim();
+    if (!hh && !mm) return '';
+    return hh + ':' + mm;
+  },
+
+  setFieldError_(errorId, message) {
+    const el = UI.$(errorId);
+    if (!el) return;
+    el.textContent = message || '';
+    el.classList.toggle('hidden', !message);
+  },
+
+  clearTimingErrors_() {
+    this.setFieldError_('f-time-error', '');
+    this.setFieldError_('f-lead-hours-error', '');
+    this.setFieldError_('f-earliest-error', '');
   },
 
   setFormat(value) {
@@ -134,9 +197,13 @@ AdminViews.system = {
 
   async save() {
     const btn = UI.$('btnSaveSettings');
+    const defaults = UI.NOTIFY_TIMING_DEFAULTS;
+    this.clearTimingErrors_();
     const payload = {
       enabled: UI.$('f-enabled').checked ? 'TRUE' : 'FALSE',
-      notify_time: UI.$('f-time').value,
+      notify_time: this.readTimeControl_('f-time'),
+      notify_lead_hours: UI.$('f-lead-hours').value.trim(),
+      notify_earliest_time: this.readTimeControl_('f-earliest'),
       logs_retention_days: UI.$('f-log-retention').value.trim(),
       notion_database_id: UI.$('f-calendar').value.trim(),
       line_group_id: UI.$('f-group').value.trim(),
@@ -144,10 +211,42 @@ AdminViews.system = {
       message_format: this.format,
       _version: this.settingsVersion,
     };
+    const showFieldError = (errorId, message) => {
+      this.setFieldError_(errorId, message);
+      UI.showToast(message, true);
+    };
+    if (payload.notify_time && !UI.isStrictTime24(payload.notify_time)) {
+      showFieldError('f-time-error', 'เวลาส่งข้อความเช้าปกติต้องเป็นเวลาไทย 24 ชม. (HH:mm)');
+      return;
+    }
     if (payload.enabled === 'TRUE') {
-      if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(payload.notify_time)) { UI.showToast('เวลาแจ้งเตือนไม่ถูกต้อง', true); return; }
+      if (!UI.isStrictTime24(payload.notify_time)) {
+        showFieldError('f-time-error', 'เวลาแจ้งเตือนไม่ถูกต้อง');
+        return;
+      }
       if (!payload.notion_database_id) { UI.showToast('กรุณาใส่ Notion Database ID', true); return; }
       if (!payload.line_group_id) { UI.showToast('กรุณาใส่ LINE Group ID', true); return; }
+    }
+    const leadRaw = payload.notify_lead_hours;
+    if (leadRaw !== '' && (!/^\d+$/.test(leadRaw) ||
+        Number(leadRaw) < defaults.minLeadHours || Number(leadRaw) > defaults.maxLeadHours)) {
+      showFieldError('f-lead-hours-error', 'เวลาดึงขึ้นล่วงหน้า (Lead Time) ต้องเป็นจำนวนเต็ม 0-12 ชั่วโมง');
+      return;
+    }
+    if (payload.notify_earliest_time && !UI.isStrictTime24(payload.notify_earliest_time)) {
+      showFieldError('f-earliest-error', 'เวลาส่งเช้าสุดต้องเป็นเวลาไทย 24 ชม. (HH:mm)');
+      return;
+    }
+    const leadHours = leadRaw === '' ? 0 : Number(leadRaw);
+    if (leadHours > 0) {
+      if (!payload.notify_earliest_time) {
+        showFieldError('f-earliest-error', 'เมื่อเปิดดึงเวลาส่งข้อความขึ้น ต้องกำหนดเวลาส่งเช้าสุด (HH:mm)');
+        return;
+      }
+      if (UI.isStrictTime24(payload.notify_time) && payload.notify_earliest_time > payload.notify_time) {
+        showFieldError('f-earliest-error', 'เวลาส่งเช้าสุดต้องไม่เกินเวลาส่งข้อความเช้าปกติ');
+        return;
+      }
     }
     if (!/^\d+$/.test(payload.logs_retention_days) || Number(payload.logs_retention_days) < 30 ||
         Number(payload.logs_retention_days) > 3650) {
@@ -157,7 +256,7 @@ AdminViews.system = {
     UI.setBusy(btn, true, 'กำลังบันทึก…');
     try {
       await AdminAPI.call('save_settings', { data: JSON.stringify(payload) });
-      UI.showToast('บันทึกแล้ว — หากเปลี่ยนเวลา ให้ติดตั้ง/อัปเดต trigger ใน Google Sheet');
+      UI.showToast('บันทึกแล้ว — ระบบตรวจช่วงเช้าทุก 15 นาทีตามค่าใหม่ (หากยังไม่ติดตั้ง trigger 15 นาที ให้กดเมนูติดตั้ง/อัปเดตใน Google Sheet)');
       await App.renderRoute();
     } catch (e) {
       UI.showToast(e.message, true);

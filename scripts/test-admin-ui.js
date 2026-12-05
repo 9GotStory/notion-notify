@@ -2065,6 +2065,443 @@ async function run() {
     }
   }
 
+  // --------------------------------------------------------
+  // Seam 3 — Admin System Settings UI (24h Thailand time + dynamic timing)
+  // --------------------------------------------------------
+  {
+    const dateSource = fs.readFileSync(
+      path.join(root, 'web/shared/date.js'),
+      'utf8'
+    );
+    const uiSource = fs.readFileSync(
+      path.join(root, 'web/admin/js/ui.js'),
+      'utf8'
+    );
+    const systemSource = fs.readFileSync(
+      path.join(root, 'web/admin/js/views/system.js'),
+      'utf8'
+    );
+    const systemFailures = [];
+    const assert = (cond, msg) => { if (!cond) systemFailures.push(msg); };
+
+    function makeSystemHarness(initialSettings) {
+      const elements = new Map();
+      const formatButtons = [];
+      const apiCalls = [];
+      const toasts = [];
+      let renderRouteCalls = 0;
+
+      function makeEl(tag, initialClasses) {
+        const classes = new Set(initialClasses || []);
+        return {
+          tagName: String(tag || 'div').toUpperCase(),
+          value: '',
+          checked: false,
+          disabled: false,
+          textContent: '',
+          innerHTML: '',
+          dataset: {},
+          listeners: {},
+          attrs: {},
+          children: [],
+          classList: {
+            add(...names) { names.forEach(n => classes.add(n)); },
+            remove(...names) { names.forEach(n => classes.delete(n)); },
+            toggle(name, force) {
+              if (force === undefined) {
+                if (classes.has(name)) classes.delete(name);
+                else classes.add(name);
+              } else if (force) {
+                classes.add(name);
+              } else {
+                classes.delete(name);
+              }
+            },
+            contains(name) { return classes.has(name); },
+          },
+          addEventListener(type, fn) { this.listeners[type] = fn; },
+          setAttribute(name, val) { this.attrs[name] = String(val); },
+          removeAttribute(name) { delete this.attrs[name]; },
+          appendChild(child) { this.children.push(child); return child; },
+        };
+      }
+
+      let rootHtml = '';
+      const rootEl = {
+        get innerHTML() { return rootHtml; },
+        set innerHTML(html) {
+          rootHtml = String(html);
+          elements.clear();
+          formatButtons.length = 0;
+          // Discover every id="..." rendered into the DOM so missing controls stay null.
+          const tagRe = /<([a-z0-9-]+)\b([^>]*)>/gi;
+          let m;
+          while ((m = tagRe.exec(rootHtml)) !== null) {
+            const attrs = m[2];
+            const idMatch = /\bid="([^"]+)"/.exec(attrs);
+            if (idMatch) {
+              const clsMatch = /\bclass="([^"]*)"/.exec(attrs);
+              const initialClasses = clsMatch ? clsMatch[1].split(/\s+/).filter(Boolean) : [];
+              elements.set(idMatch[1], makeEl(m[1], initialClasses));
+            }
+          }
+          const btnRe = /<button\b[^>]*data-value="(text|flex)"[^>]*class="[^"]*format-btn[^"]*"/gi;
+          while ((m = btnRe.exec(rootHtml)) !== null) {
+            const btn = makeEl('button');
+            btn.dataset.value = m[1];
+            formatButtons.push(btn);
+          }
+        },
+        querySelectorAll(selector) {
+          if (selector === '.format-btn') return formatButtons;
+          return [];
+        },
+      };
+
+      const ctx = vm.createContext({
+        console,
+        setTimeout() { return 1; },
+        clearTimeout() {},
+        Blob: function Blob() {},
+        URL: {},
+        AdminAPI: {
+          async call(action, params) {
+            apiCalls.push({ action, params });
+            if (action === 'get_settings') {
+              return { ok: true, settings: Object.assign({}, initialSettings) };
+            }
+            if (action === 'get_logs') {
+              return {
+                ok: true,
+                logs: [],
+                pagination: { page: 1, pageSize: 15, totalItems: 0, totalPages: 1 },
+              };
+            }
+            if (action === 'save_settings') {
+              return { ok: true };
+            }
+            return { ok: true };
+          },
+        },
+        App: {
+          async renderRoute() { renderRouteCalls += 1; },
+        },
+        document: {
+          getElementById(id) { return elements.has(id) ? elements.get(id) : null; },
+          createElement(tag) { return makeEl(tag); },
+          querySelectorAll(selector) {
+            if (selector === '.format-btn') return formatButtons;
+            return [];
+          },
+        },
+      });
+
+      vm.runInContext(dateSource, ctx, { filename: 'web/shared/date.js' });
+      vm.runInContext(uiSource, ctx, { filename: 'web/admin/js/ui.js' });
+      ctx.__onToast = (message, isError) => { toasts.push({ message, isError: !!isError }); };
+      vm.runInContext('UI.showToast = __onToast;', ctx);
+      vm.runInContext(systemSource + '\nglobalThis.__systemView = AdminViews.system;', ctx, {
+        filename: 'web/admin/js/views/system.js',
+      });
+      return {
+        view: ctx.__systemView,
+        rootEl,
+        elements,
+        apiCalls,
+        toasts,
+        getHtml: () => rootHtml,
+        getRenderRouteCalls: () => renderRouteCalls,
+      };
+    }
+
+    // 1) Renders strict 24-hour controls (no <input type="time">), Lead Time, Earliest Time, and helper copy
+    {
+      const h = makeSystemHarness({
+        enabled: 'TRUE',
+        notify_time: '8:30:00',
+        notify_lead_hours: '2',
+        notify_earliest_time: '4:05:00',
+        logs_retention_days: '90',
+        notion_database_id: '0123456789abcdef0123456789abcdef',
+        line_group_id: 'C0123456789abcdef0123456789abcdef',
+        admin_staff: 'สมชาย ใจดี',
+        message_format: 'flex',
+        _version: 'ver-1',
+      });
+      await h.view.render(h.rootEl, () => false);
+      const html = h.getHtml();
+
+      assert(!/<input\b[^>]*\btype\s*=\s*["']?time\b/i.test(html),
+        'System Settings UI must not render native <input type="time">');
+      assert(!/\b(AM|PM)\b/.test(html),
+        'System Settings UI must not contain AM/PM markers');
+
+      // Explicit 24-hour selects for both Default Notify Time and Earliest Notify Time
+      assert(h.elements.has('f-time-hour') && h.elements.has('f-time-minute'),
+        'Default Notify Time must render 24-hour hour/minute controls (f-time-hour, f-time-minute)');
+      assert(h.elements.has('f-earliest-hour') && h.elements.has('f-earliest-minute'),
+        'Earliest Notify Time must render 24-hour hour/minute controls (f-earliest-hour, f-earliest-minute)');
+      assert(h.elements.has('f-lead-hours'),
+        'Lead Time field (f-lead-hours) must be rendered');
+      assert(html.includes('<option value="00">00</option>') && html.includes('<option value="23">23</option>') &&
+        html.includes('<option value="59">59</option>'),
+        '24-hour time selectors must provide 00-23 hours and 00-59 minutes');
+      assert(html.includes('24 ชม.') && html.includes('15 นาที'),
+        'System Settings helper copy must mention 24-hour Thailand time and 15-minute morning-window polling');
+      assert(/0.*ปิด|ปิด.*0/.test(html),
+        'Lead Time helper copy must explain that 0 disables early shifting');
+
+      assert(h.elements.get('f-time-hour') && h.elements.get('f-time-hour').value === '08',
+        'f-time-hour should be populated with 08; got=' + String(h.elements.get('f-time-hour') && h.elements.get('f-time-hour').value));
+      assert(h.elements.get('f-time-minute') && h.elements.get('f-time-minute').value === '30',
+        'f-time-minute should be populated with 30; got=' + String(h.elements.get('f-time-minute') && h.elements.get('f-time-minute').value));
+      assert(h.elements.get('f-lead-hours') && h.elements.get('f-lead-hours').value === '2',
+        'f-lead-hours should be populated with 2; got=' + String(h.elements.get('f-lead-hours') && h.elements.get('f-lead-hours').value));
+      assert(h.elements.get('f-earliest-hour') && h.elements.get('f-earliest-hour').value === '04',
+        'f-earliest-hour should be populated with 04; got=' + String(h.elements.get('f-earliest-hour') && h.elements.get('f-earliest-hour').value));
+      assert(h.elements.get('f-earliest-minute') && h.elements.get('f-earliest-minute').value === '05',
+        'f-earliest-minute should be populated with 05; got=' + String(h.elements.get('f-earliest-minute') && h.elements.get('f-earliest-minute').value));
+
+      // Client-side validation rejects invalid Lead Time and earliest > default while active
+      const saveCallCount = () => h.apiCalls.filter(c => c.action === 'save_settings').length;
+
+      if (h.elements.has('f-lead-hours') && h.elements.has('f-time-hour') && h.elements.has('f-earliest-hour')) {
+        for (const badLead of ['-1', '13', '1.5', 'abc']) {
+          h.toasts.length = 0;
+          h.elements.get('f-lead-hours').value = badLead;
+          await h.view.save();
+          assert(saveCallCount() === 0, 'invalid lead "' + badLead + '" must not call save_settings');
+          assert(h.toasts.length === 1 && h.toasts[0].isError === true,
+            'invalid lead "' + badLead + '" must show an error toast');
+          const leadErr = h.elements.get('f-lead-hours-error');
+          assert(leadErr && !leadErr.classList.contains('hidden') && leadErr.textContent.length > 0,
+            'invalid lead "' + badLead + '" must show inline field error');
+        }
+
+        // Earliest > Default when Lead Time > 0 must be rejected
+        h.toasts.length = 0;
+        h.elements.get('f-lead-hours').value = '2';
+        h.elements.get('f-time-hour').value = '08';
+        h.elements.get('f-time-minute').value = '00';
+        h.elements.get('f-earliest-hour').value = '08';
+        h.elements.get('f-earliest-minute').value = '01';
+        await h.view.save();
+        assert(saveCallCount() === 0, 'earliest > default while active must not call save_settings');
+        assert(h.toasts.length === 1 && h.toasts[0].isError === true,
+          'earliest > default while active must show an error toast');
+        const earliestErr = h.elements.get('f-earliest-error');
+        assert(earliestErr && !earliestErr.classList.contains('hidden') && earliestErr.textContent.length > 0,
+          'earliest > default must show inline field error');
+
+        // Valid active save clears inline errors and sends exact save_settings payload
+        h.toasts.length = 0;
+        h.elements.get('f-lead-hours').value = '3';
+        h.elements.get('f-time-hour').value = '08';
+        h.elements.get('f-time-minute').value = '00';
+        h.elements.get('f-earliest-hour').value = '04';
+        h.elements.get('f-earliest-minute').value = '30';
+        await h.view.save();
+        assert(earliestErr && earliestErr.classList.contains('hidden'),
+          'valid save must clear previous inline error');
+        const saveCalls = h.apiCalls.filter(c => c.action === 'save_settings');
+        assert(saveCalls.length === 1, 'valid save must call save_settings once; calls=' + saveCalls.length);
+        if (saveCalls.length === 1) {
+          const sent = JSON.parse(saveCalls[0].params.data);
+          assert(sent.notify_time === '08:00', 'payload notify_time should be 08:00; got=' + String(sent.notify_time));
+          assert(sent.notify_lead_hours === '3', 'payload notify_lead_hours should be 3; got=' + String(sent.notify_lead_hours));
+          assert(sent.notify_earliest_time === '04:30', 'payload notify_earliest_time should be 04:30; got=' + String(sent.notify_earliest_time));
+          assert(sent._version === 'ver-1', 'payload must preserve _version');
+          assert(h.toasts.some(t => !t.isError && t.message.includes('15 นาที')),
+            'success toast should describe 15-minute polling schedule');
+        }
+
+        // Disabled Lead Time ('0') allows earliest > default and sends '0'
+        h.toasts.length = 0;
+        h.elements.get('f-lead-hours').value = '0';
+        h.elements.get('f-time-hour').value = '08';
+        h.elements.get('f-time-minute').value = '00';
+        h.elements.get('f-earliest-hour').value = '09';
+        h.elements.get('f-earliest-minute').value = '00';
+        await h.view.save();
+        const afterDisabledCalls = h.apiCalls.filter(c => c.action === 'save_settings');
+        assert(afterDisabledCalls.length === 2, 'disabled lead=0 with earliest > default must be allowed');
+        if (afterDisabledCalls.length === 2) {
+          const sent = JSON.parse(afterDisabledCalls[1].params.data);
+          assert(sent.notify_lead_hours === '0', 'disabled payload must send notify_lead_hours=0');
+          assert(sent.notify_earliest_time === '09:00', 'disabled payload must send notify_earliest_time=09:00');
+        }
+
+        // Disabled blank Lead Time ('') is also allowed
+        h.toasts.length = 0;
+        h.elements.get('f-lead-hours').value = '';
+        await h.view.save();
+        const afterBlankCalls = h.apiCalls.filter(c => c.action === 'save_settings');
+        assert(afterBlankCalls.length === 3, 'blank lead must be allowed');
+        if (afterBlankCalls.length === 3) {
+          const sent = JSON.parse(afterBlankCalls[2].params.data);
+          assert(sent.notify_lead_hours === '', 'blank lead payload must send empty string');
+        }
+      }
+    }
+
+    // 2) Explicit '0' lead hours from server is preserved in the form (not reset to default 2)
+    {
+      const h = makeSystemHarness({
+        enabled: 'TRUE',
+        notify_time: '03:30',
+        notify_lead_hours: '0',
+        _version: 'ver-2',
+      });
+      await h.view.render(h.rootEl, () => false);
+      assert(h.elements.get('f-lead-hours') && h.elements.get('f-lead-hours').value === '0',
+        'explicit server notify_lead_hours=0 must stay 0 in input');
+      assert(h.elements.get('f-earliest-hour') && h.elements.get('f-earliest-hour').value === '03' &&
+        h.elements.get('f-earliest-minute') && h.elements.get('f-earliest-minute').value === '30',
+        'missing server notify_earliest_time with 03:30 default should clamp to 03:30');
+    }
+
+    if (systemFailures.length) {
+      fail('Seam 3 Admin System Settings UI contract failed: ' + systemFailures.join('; '));
+    }
+  }
+
+  // --------------------------------------------------------
+  // Seam 3 — Admin Overview UI (24h Default Notify Time + dynamic timing summary)
+  // --------------------------------------------------------
+  {
+    const dateSource = fs.readFileSync(
+      path.join(root, 'web/shared/date.js'),
+      'utf8'
+    );
+    const uiSource = fs.readFileSync(
+      path.join(root, 'web/admin/js/ui.js'),
+      'utf8'
+    );
+    const overviewSource = fs.readFileSync(
+      path.join(root, 'web/admin/js/views/overview.js'),
+      'utf8'
+    );
+    const overviewFailures = [];
+    const assert = (cond, msg) => { if (!cond) overviewFailures.push(msg); };
+
+    async function renderOverview(settings, runtimeHealth) {
+      let renderedHtml = '';
+      const rootEl = {
+        get innerHTML() { return renderedHtml; },
+        set innerHTML(val) { renderedHtml = String(val); },
+        querySelectorAll() { return []; },
+      };
+      const ctx = vm.createContext({
+        console,
+        setTimeout() { return 1; },
+        clearTimeout() {},
+        Blob: function Blob() {},
+        URL: {},
+        document: {
+          getElementById() { return null; },
+          createElement() { return {}; },
+        },
+        AdminAPI: {
+          async call(action) {
+            if (action !== 'get_overview') throw new Error('unexpected action ' + action);
+            const payload = {
+              ok: true,
+              log: null,
+              counts: {
+                staff: 10,
+                registered: 8,
+                groups: 3,
+                upcomingHolidays: 2,
+                quotaProfiles: 12,
+                balances: 4,
+              },
+              settings: Object.assign({
+                enabled: 'TRUE',
+                notify_time: '08:30',
+                notify_lead_hours: '2',
+                notify_earliest_time: '04:00',
+                message_format: 'flex',
+              }, settings || {}),
+            };
+            if (runtimeHealth) payload.runtimeHealth = runtimeHealth;
+            return payload;
+          },
+        },
+        location: { hash: '#/overview' },
+      });
+      vm.runInContext(dateSource, ctx, { filename: 'web/shared/date.js' });
+      vm.runInContext(uiSource, ctx, { filename: 'web/admin/js/ui.js' });
+      vm.runInContext(overviewSource + '\nglobalThis.__overviewView = AdminViews.overview;', ctx, {
+        filename: 'web/admin/js/views/overview.js',
+      });
+      await ctx.__overviewView.render(rootEl, () => false);
+      return renderedHtml;
+    }
+
+    // 1) Active dynamic timing shows Default Notify Time, Lead Time, and Earliest Notify Time in 24h HH:mm
+    const activeHtml = await renderOverview({
+      notify_time: '8:30',
+      notify_lead_hours: '2',
+      notify_earliest_time: '4:00',
+    });
+    assert(activeHtml.includes('08:30'),
+      'Overview must render normalized 24h Default Notify Time (08:30)');
+    assert(activeHtml.includes('2 ชม.') && activeHtml.includes('04:00'),
+      'Overview must render active Lead Time (2 ชม.) and 24h Earliest Notify Time (04:00)');
+    assert(!/\b(AM|PM)\b/.test(activeHtml),
+      'Overview must not render AM/PM');
+
+    // 2) Disabled Lead Time ('0') shows disabled state
+    const disabledZeroHtml = await renderOverview({
+      notify_time: '08:30',
+      notify_lead_hours: '0',
+      notify_earliest_time: '04:00',
+    });
+    assert(disabledZeroHtml.includes('08:30'),
+      'Overview (disabled=0) must still render Default Notify Time 08:30');
+    assert(disabledZeroHtml.includes('ปิดอยู่') && !disabledZeroHtml.includes('04:00'),
+      'Overview (disabled=0) must indicate dynamic shifting is disabled without showing active earliest time');
+
+    // 3) Disabled blank Lead Time ('') shows disabled state
+    const disabledBlankHtml = await renderOverview({
+      notify_time: '08:30',
+      notify_lead_hours: '',
+      notify_earliest_time: '',
+    });
+    assert(disabledBlankHtml.includes('ปิดอยู่'),
+      'Overview (disabled=blank) must indicate dynamic shifting is disabled');
+
+    // 4) Out-of-range or invalid sheet values must be surfaced as invalid, not active
+    const invalidLeadHtml = await renderOverview({
+      notify_time: '08:30',
+      notify_lead_hours: '15',
+      notify_earliest_time: '04:00',
+    });
+    assert(invalidLeadHtml.includes('ค่าตั้งค่าไม่ถูกต้อง') && !invalidLeadHtml.includes('15 ชม.'),
+      'Overview must flag out-of-range lead hours (15) as invalid');
+
+    const invalidEarliestHtml = await renderOverview({
+      notify_time: '08:00',
+      notify_lead_hours: '2',
+      notify_earliest_time: '09:00',
+    });
+    assert(invalidEarliestHtml.includes('ค่าตั้งค่าไม่ถูกต้อง') && !invalidEarliestHtml.includes('09:00'),
+      'Overview must flag earliest > default while active as invalid');
+
+    // 5) Missing trigger runtimeHealth copy reflects 15-minute morning-window polling
+    const missingTriggerHtml = await renderOverview({}, {
+      healthy: false,
+      configReady: true,
+      triggerInstalled: false,
+    });
+    assert(missingTriggerHtml.includes('15 นาที'),
+      'Overview missing-trigger alert must reflect 15-minute polling trigger');
+
+    if (overviewFailures.length) {
+      fail('Seam 3 Admin Overview UI contract failed: ' + overviewFailures.join('; '));
+    }
+  }
+
   console.log(
     'PASS testAdminRuntimeReliability'
   );

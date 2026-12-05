@@ -24,7 +24,7 @@ AdminViews.overview = {
         ? 'ตรวจสอบสถานะ trigger ไม่สำเร็จ'
         : (!res.runtimeHealth.configReady
         ? 'ระบบแจ้งเตือนยังตั้งค่าไม่ครบ'
-        : 'ไม่พบ trigger สำหรับการแจ้งเตือนครั้งถัดไป');
+        : 'ไม่พบ trigger ตรวจส่งข้อความช่วงเช้าทุก 15 นาที');
     }
 
     const tile = (label, value, route) =>
@@ -52,15 +52,46 @@ AdminViews.overview = {
       '<div class="ui-card ui-card-body">' +
       '<p class="ui-section-title mb-2">การตั้งค่าหลัก</p>' +
       '<dl class="text-sm divide-y divide-slate-100">' +
-      '<div class="flex justify-between py-2"><dt class="text-slate-500">ระบบแจ้งเตือน</dt><dd class="font-medium">' +
+      '<div class="flex justify-between gap-3 py-2"><dt class="text-slate-500">ระบบแจ้งเตือน</dt><dd class="font-medium">' +
       (String(res.settings.enabled).toUpperCase() === 'FALSE' ? '🔴 ปิดอยู่' : '🟢 เปิดใช้งาน') + '</dd></div>' +
-      '<div class="flex justify-between py-2"><dt class="text-slate-500">เวลาส่งข้อความเช้า</dt><dd class="font-medium font-mono">' + UI.escapeHtml(res.settings.notify_time || '-') + '</dd></div>' +
-      '<div class="flex justify-between py-2"><dt class="text-slate-500">รูปแบบข้อความ</dt><dd class="font-medium">' + UI.escapeHtml(res.settings.message_format || '-') + '</dd></div>' +
+      '<div class="flex justify-between gap-3 py-2"><dt class="text-text-muted">เวลาส่งข้อความเช้าปกติ</dt><dd class="font-medium font-mono">' +
+      UI.escapeHtml(this.formatDefaultTime_(res.settings.notify_time)) + '</dd></div>' +
+      '<div class="flex justify-between gap-3 py-2"><dt class="text-text-muted">ดึงเวลาส่งเช้าอัตโนมัติ</dt><dd class="font-medium text-right">' +
+      UI.escapeHtml(this.formatDynamicTiming_(res.settings)) + '</dd></div>' +
+      '<div class="flex justify-between gap-3 py-2"><dt class="text-slate-500">รูปแบบข้อความ</dt><dd class="font-medium">' + UI.escapeHtml(res.settings.message_format || '-') + '</dd></div>' +
       '</dl>' +
       '<p class="text-xs text-slate-400 mt-3">แก้ไขค่าอื่นได้ที่หน้า "ระบบ"</p>' +
       '</div>';
 
     root.querySelectorAll('.nav-jump').forEach(btn =>
       btn.addEventListener('click', () => { location.hash = '#/' + btn.dataset.route; }));
+  },
+
+  formatDefaultTime_(value) {
+    const normalized = UI.normalizeTime24(value);
+    return normalized ? normalized + ' น.' : (String(value || '').trim() || '-');
+  },
+
+  formatDynamicTiming_(settings) {
+    const s = settings || {};
+    const defaults = UI.NOTIFY_TIMING_DEFAULTS;
+    const leadRaw = s.notify_lead_hours === undefined || s.notify_lead_hours === null
+      ? ''
+      : String(s.notify_lead_hours).trim();
+    if (leadRaw === '' || leadRaw === '0') {
+      return 'ปิดอยู่ (ส่งตามเวลาปกติ)';
+    }
+    const leadHours = Number(leadRaw);
+    if (!/^\d+$/.test(leadRaw) || leadHours < defaults.minLeadHours || leadHours > defaults.maxLeadHours) {
+      return 'ค่าตั้งค่าไม่ถูกต้อง — ตรวจสอบที่หน้า "ระบบ"';
+    }
+    const defaultTime = UI.normalizeTime24(s.notify_time);
+    const earliest = s.notify_earliest_time === undefined
+      ? UI.defaultEarliestNotifyTime(defaultTime)
+      : UI.normalizeTime24(s.notify_earliest_time);
+    if (!earliest || (defaultTime && earliest > defaultTime)) {
+      return 'ค่าตั้งค่าไม่ถูกต้อง — ตรวจสอบที่หน้า "ระบบ"';
+    }
+    return 'ก่อนงาน ' + leadHours + ' ชม. · เช้าสุด ' + earliest + ' น.';
   },
 };

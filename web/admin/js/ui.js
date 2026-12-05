@@ -79,6 +79,31 @@ const UI = {
 
   formatThaiDateTime(value) { return ThaiDate.formatDateTime(value); },
 
+  NOTIFY_TIMING_DEFAULTS: {
+    defaultTime: '08:30',
+    leadHours: 2,
+    minLeadHours: 0,
+    maxLeadHours: 12,
+    earliestTime: '04:00',
+  },
+
+  isStrictTime24(value) {
+    return /^([01]\d|2[0-3]):[0-5]\d$/.test(String(value == null ? '' : value).trim());
+  },
+
+  normalizeTime24(value) {
+    const text = String(value == null ? '' : value).trim();
+    const match = text.match(/^(\d{1,2}):([0-5]\d)(?::[0-5]\d(?:\.\d{1,3})?)?$/);
+    if (!match || Number(match[1]) > 23) return '';
+    return String(Number(match[1])).padStart(2, '0') + ':' + match[2];
+  },
+
+  defaultEarliestNotifyTime(defaultNotifyTime) {
+    const floor = UI.NOTIFY_TIMING_DEFAULTS.earliestTime;
+    const normalized = UI.normalizeTime24(defaultNotifyTime);
+    return normalized && normalized < floor ? normalized : floor;
+  },
+
   badgeClasses(status) {
     const s = String(status || '');
     if (s.indexOf('success') === 0) return 'ui-badge ui-badge-success';

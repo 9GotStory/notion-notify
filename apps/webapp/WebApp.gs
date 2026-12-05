@@ -436,6 +436,22 @@ function withAdminWriteLock_(callback) {
 
 // ---------- Settings ----------
 
+const ADMIN_NOTIFY_LEAD_HOURS_DEFAULT = 2;
+const ADMIN_NOTIFY_LEAD_HOURS_MIN = 0;
+const ADMIN_NOTIFY_LEAD_HOURS_MAX = 12;
+const ADMIN_NOTIFY_EARLIEST_TIME_DEFAULT = '04:00';
+const ADMIN_SETTING_DESCRIPTIONS = {
+  enabled: 'เปิด/ปิดระบบแจ้งเตือน (TRUE หรือ FALSE)',
+  notify_time: 'เวลาส่งข้อความเช้าปกติ (เวลาไทย 24 ชม. HH:mm) — เพดานล่าสุดของวันเมื่อไม่มีงานเช้ามาดึงเวลาขึ้น',
+  notify_lead_hours: 'ดึงเวลาส่งข้อความเช้าขึ้นก่อนงานแรกที่มีเวลาระบุกี่ชั่วโมง (จำนวนเต็ม 0-12; 0 หรือเว้นว่าง = ปิดการเลื่อนเวลา)',
+  notify_earliest_time: 'เวลาส่งเช้าสุดที่ยอมให้ดึงเวลาขึ้นได้ในวันเดียวกัน (เวลาไทย 24 ชม. HH:mm, ต้องไม่เกิน notify_time)',
+  notion_database_id: 'Database ID ของ "ปฏิทินการปฏิบัติงาน" ใน Notion',
+  line_group_id: 'Group ID ที่ผู้ดูแลยืนยันแล้ว — จับคู่ด้วยรหัสใช้ครั้งเดียวจากเมนู ห้ามรับทุกข้อความใน webhook',
+  message_format: 'รูปแบบข้อความเช้า: text หรือ flex',
+  logs_retention_days: 'จำนวนวันที่เก็บชีต Logs: 30-3650 วัน (ค่าเริ่มต้น 90) — ลบอัตโนมัติวันละครั้ง ไม่กระทบ AuditLog/SecurityEvents',
+  admin_staff: 'รายชื่อผู้ดูแลระบบ — "ชื่อ สกุล" คั่นลูกน้ำ (เช่น สมชาย ใจดี, สมหญิง มีสุข)',
+};
+
 function normalizeNotifyTime_(value) {
   const text = String(value == null ? '' : value).trim();
   const match = text.match(/^(\d{1,2}):([0-5]\d)(?::[0-5]\d(?:\.\d{1,3})?)?$/);
@@ -443,20 +459,45 @@ function normalizeNotifyTime_(value) {
   return String(Number(match[1])).padStart(2, '0') + ':' + match[2];
 }
 
+function isStrictScheduleTime_(value) {
+  return /^([01]\d|2[0-3]):[0-5]\d$/.test(String(value || '').trim());
+}
+
+function scheduleTimeToMinutes_(hhmm) {
+  const parts = String(hhmm).split(':');
+  return Number(parts[0]) * 60 + Number(parts[1]);
+}
+
+function defaultEarliestNotifyTime_(defaultNotifyTime) {
+  const normalized = normalizeNotifyTime_(defaultNotifyTime);
+  if (isStrictScheduleTime_(normalized) &&
+      scheduleTimeToMinutes_(normalized) < scheduleTimeToMinutes_(ADMIN_NOTIFY_EARLIEST_TIME_DEFAULT)) {
+    return normalized;
+  }
+  return ADMIN_NOTIFY_EARLIEST_TIME_DEFAULT;
+}
+
 function api_getSettings() {
   const sheet = getSheet_('Settings');
   const lastRow = sheet.getLastRow();
-  // google.script.run cannot send Date objects back to the browser. A time-formatted
-  // notify_time cell is returned by getValues() as a Date, so read display strings.
+  // google.script.run cannot send Date objects back to the browser. Time-formatted
+  // notify_time / notify_earliest_time cells are returned by getValues() as Date objects,
+  // so read display strings and normalize them into zero-padded 24-hour HH:mm.
   const data = lastRow >= 3 ? sheet.getRange(3, 1, lastRow - 2, 2).getDisplayValues() : [];
   const settings = {};
   data.forEach(([key, value]) => {
     const normalizedKey = String(key).trim();
     if (!normalizedKey) return;
-    settings[normalizedKey] = normalizedKey === 'notify_time'
+    settings[normalizedKey] = (normalizedKey === 'notify_time' || normalizedKey === 'notify_earliest_time')
       ? normalizeNotifyTime_(value)
       : String(value).trim();
   });
+  if (!Object.prototype.hasOwnProperty.call(settings, 'notify_lead_hours')) {
+    settings.notify_lead_hours = String(ADMIN_NOTIFY_LEAD_HOURS_DEFAULT);
+  }
+  if (!Object.prototype.hasOwnProperty.call(settings, 'notify_earliest_time')) {
+    settings.notify_earliest_time = defaultEarliestNotifyTime_(settings.notify_time);
+  }
   settings._version = rowVersion_(data.reduce((all, row) => all.concat(row), []));
   return settings;
 }
@@ -466,8 +507,32 @@ function validateSettings_(s) {
   if (s.enabled !== undefined && !['TRUE', 'FALSE'].includes(String(s.enabled).toUpperCase())) {
     errors.push('enabled ต้องเป็น TRUE หรือ FALSE');
   }
-  if (String(s.notify_time || '').trim() && !/^([01]\d|2[0-3]):[0-5]\d$/.test(String(s.notify_time).trim())) {
-    errors.push('เวลาแจ้งเตือนต้องเป็นรูปแบบ HH:mm เช่น 08:30');
+  const notifyTime = String(s.notify_time == null ? '' : s.notify_time).trim();
+  if (notifyTime && !isStrictScheduleTime_(notifyTime)) {
+    errors.push('เวลาแจ้งเตือนต้องเป็นรูปแบบ 24 ชั่วโมง HH:mm เช่น 08:30');
+  }
+  const leadRaw = s.notify_lead_hours === undefined || s.notify_lead_hours === null
+    ? ''
+    : String(s.notify_lead_hours).trim();
+  const leadValid = leadRaw === '' ||
+    (/^\d+$/.test(leadRaw) &&
+      Number(leadRaw) >= ADMIN_NOTIFY_LEAD_HOURS_MIN &&
+      Number(leadRaw) <= ADMIN_NOTIFY_LEAD_HOURS_MAX);
+  if (!leadValid) {
+    errors.push('เวลาดึงขึ้นล่วงหน้า (Lead Time) ต้องเป็นจำนวนเต็ม 0-12 ชั่วโมง (หรือเว้นว่างเพื่อปิด)');
+  }
+  const earliestTime = String(s.notify_earliest_time == null ? '' : s.notify_earliest_time).trim();
+  if (earliestTime && !isStrictScheduleTime_(earliestTime)) {
+    errors.push('เวลาส่งเช้าสุด (Earliest Notify Time) ต้องเป็นรูปแบบ 24 ชั่วโมง HH:mm เช่น 04:00');
+  }
+  const dynamicActive = leadValid && leadRaw !== '' && Number(leadRaw) > 0;
+  if (dynamicActive) {
+    if (!earliestTime) {
+      errors.push('เมื่อเปิดดึงเวลาส่งข้อความขึ้น ต้องกำหนดเวลาส่งเช้าสุด (HH:mm)');
+    } else if (isStrictScheduleTime_(earliestTime) && isStrictScheduleTime_(notifyTime) &&
+        scheduleTimeToMinutes_(earliestTime) > scheduleTimeToMinutes_(notifyTime)) {
+      errors.push('เวลาส่งเช้าสุดต้องไม่เกินเวลาส่งข้อความเช้าปกติ');
+    }
   }
   const retention = String(s.logs_retention_days == null ? '' : s.logs_retention_days).trim();
   if (retention && (!/^\d+$/.test(retention) || Number(retention) < 30 || Number(retention) > 3650)) {
@@ -477,12 +542,19 @@ function validateSettings_(s) {
     errors.push('รูปแบบข้อความต้องเป็น text หรือ flex');
   }
   if (String(s.enabled || '').toUpperCase() === 'TRUE') {
-    if (!String(s.notify_time || '').trim()) errors.push('เมื่อเปิดระบบ ต้องกำหนดเวลาแจ้งเตือน');
+    if (!notifyTime) errors.push('เมื่อเปิดระบบ ต้องกำหนดเวลาแจ้งเตือน');
     const notionId = String(s.notion_database_id || '').trim().replace(/-/g, '');
     if (!/^[0-9a-f]{32}$/i.test(notionId)) errors.push('Notion Database ID ไม่ถูกต้อง');
     if (!/^C[0-9a-f]{32}$/i.test(String(s.line_group_id || '').trim())) errors.push('LINE Group ID ไม่ถูกต้อง');
   }
   return errors;
+}
+
+function formatSettingValueForSave_(key, value) {
+  if (key === 'notify_time' || key === 'notify_lead_hours' || key === 'notify_earliest_time') {
+    return String(value == null ? '' : value).trim();
+  }
+  return value;
 }
 
 function api_saveSettings(newSettings) {
@@ -497,6 +569,7 @@ function api_saveSettings(newSettings) {
     if (errors.length) return { ok: false, errors: errors };
     const lastRow = sheet.getLastRow();
     const rowCount = Math.max(0, lastRow - 2);
+    const existingKeys = new Set();
     if (rowCount) {
       const keys = sheet.getRange(3, 1, rowCount, 1).getValues();
       const valueRange = sheet.getRange(3, 2, rowCount, 1);
@@ -504,12 +577,22 @@ function api_saveSettings(newSettings) {
       const currentFormulas = valueRange.getFormulas();
       const values = keys.map(([key], i) => {
         const k = String(key).trim();
-        if (k && Object.prototype.hasOwnProperty.call(newSettings, k)) return [newSettings[k]];
+        if (k) existingKeys.add(k);
+        if (k && Object.prototype.hasOwnProperty.call(newSettings, k)) {
+          return [formatSettingValueForSave_(k, newSettings[k])];
+        }
         // รักษาชนิด Date/Number และสูตรของค่าที่หน้า admin ไม่ได้แก้
         return [currentFormulas[i][0] || currentValues[i][0]];
       });
       valueRange.setValues(values);
     }
+    Object.keys(newSettings).forEach(rawKey => {
+      const k = String(rawKey || '').trim();
+      if (!k || k.indexOf('_') === 0 || existingKeys.has(k)) return;
+      if (!Object.prototype.hasOwnProperty.call(ADMIN_SETTING_DESCRIPTIONS, k)) return;
+      sheet.appendRow([k, formatSettingValueForSave_(k, newSettings[rawKey]), ADMIN_SETTING_DESCRIPTIONS[k]]);
+      existingKeys.add(k);
+    });
     return { ok: true };
   });
 }
@@ -1192,6 +1275,8 @@ function api_getOverview_() {
     settings: {
       enabled: settings.enabled,
       notify_time: settings.notify_time,
+      notify_lead_hours: settings.notify_lead_hours,
+      notify_earliest_time: settings.notify_earliest_time,
       message_format: settings.message_format,
     },
   });

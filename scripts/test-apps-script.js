@@ -180,6 +180,482 @@ if (validRetentionErrors.length || !invalidRetentionErrors.some(error => /30-365
 } else {
   console.log('PASS testAdminLogRetentionValidation');
 }
+
+// ---------- Seam 2: Admin WebApp Settings & Overview API harness ----------
+function makeFakeAdminSheet(initialRows, initialFormulas) {
+  // Rows 1-2 are title and header; data rows start at row 3.
+  const rows = [
+    ['Title', '', ''],
+    ['Key', 'Value', 'Description'],
+  ].concat((initialRows || []).map(row => row.slice()));
+  const formulas = [
+    ['', '', ''],
+    ['', '', ''],
+  ].concat((initialFormulas || []).map(row => row.slice()));
+
+  function ensureFormulaRow(index) {
+    while (formulas.length <= index) formulas.push([]);
+  }
+
+  return {
+    rows,
+    formulas,
+    appendedRows: [],
+    getLastRow() {
+      return rows.length;
+    },
+    getRange(startRow, startCol, numRows, numCols) {
+      const r0 = startRow - 1;
+      const c0 = startCol - 1;
+      return {
+        getDisplayValues() {
+          const out = [];
+          for (let r = 0; r < numRows; r++) {
+            const src = rows[r0 + r] || [];
+            const line = [];
+            for (let c = 0; c < numCols; c++) {
+              const cell = src[c0 + c];
+              line.push(cell == null ? '' : String(cell));
+            }
+            out.push(line);
+          }
+          return out;
+        },
+        getValues() {
+          const out = [];
+          for (let r = 0; r < numRows; r++) {
+            const src = rows[r0 + r] || [];
+            const line = [];
+            for (let c = 0; c < numCols; c++) {
+              line.push(src[c0 + c] === undefined ? '' : src[c0 + c]);
+            }
+            out.push(line);
+          }
+          return out;
+        },
+        getFormulas() {
+          const out = [];
+          for (let r = 0; r < numRows; r++) {
+            const src = formulas[r0 + r] || [];
+            const line = [];
+            for (let c = 0; c < numCols; c++) {
+              line.push(src[c0 + c] || '');
+            }
+            out.push(line);
+          }
+          return out;
+        },
+        setValues(newValues) {
+          for (let r = 0; r < numRows; r++) {
+            while (rows.length <= r0 + r) rows.push([]);
+            ensureFormulaRow(r0 + r);
+            for (let c = 0; c < numCols; c++) {
+              const val = newValues[r][c];
+              if (typeof val === 'string' && val.startsWith('=')) {
+                const preservedEvaluated = formulas[r0 + r][c0 + c] === val ? rows[r0 + r][c0 + c] : val;
+                formulas[r0 + r][c0 + c] = val;
+                rows[r0 + r][c0 + c] = preservedEvaluated;
+              } else {
+                formulas[r0 + r][c0 + c] = '';
+                rows[r0 + r][c0 + c] = val;
+              }
+            }
+          }
+        },
+      };
+    },
+    appendRow(rowValues) {
+      const copy = rowValues.slice();
+      rows.push(copy);
+      formulas.push(copy.map(val => (typeof val === 'string' && val.startsWith('=') ? val : '')));
+      this.appendedRows.push(copy);
+    },
+  };
+}
+
+function makeWebappApiHarness(sheetMap) {
+  const sheets = Object.assign({
+    Settings: makeFakeAdminSheet([]),
+    Logs: makeFakeAdminSheet([]),
+    Staff: makeFakeAdminSheet([]),
+    Holidays: makeFakeAdminSheet([]),
+    Approvers: makeFakeAdminSheet([]),
+    QuotaProfiles: makeFakeAdminSheet([]),
+    LeaveBalances: makeFakeAdminSheet([]),
+  }, sheetMap || {});
+
+  const props = new Map([
+    ['SPREADSHEET_ID', '123456789012345678901234567890'],
+    ['ADMIN_TOKEN', 'test-admin-secret-token-12345678'],
+  ]);
+
+  let flushCount = 0;
+  let locked = false;
+
+  const ctx = vm.createContext({
+    console,
+    Intl,
+    Set,
+    Map,
+    Utilities: {
+      formatDate,
+      Charset: { UTF_8: 'UTF_8' },
+      DigestAlgorithm: { SHA_256: 'SHA_256' },
+      computeDigest: (algorithm, value) =>
+        Array.from(mainCrypto.createHash('sha256').update(String(value), 'utf8').digest()),
+      base64EncodeWebSafe: bytes => Buffer.from(bytes).toString('base64url'),
+      base64Encode: bytes => Buffer.from(bytes).toString('base64'),
+    },
+    PropertiesService: {
+      getScriptProperties() {
+        return { getProperty: name => (props.has(name) ? props.get(name) : null) };
+      },
+    },
+    LockService: {
+      getScriptLock() {
+        return {
+          tryLock() {
+            if (locked) return false;
+            locked = true;
+            return true;
+          },
+          releaseLock() {
+            locked = false;
+          },
+        };
+      },
+    },
+    SpreadsheetApp: {
+      openById() {
+        return {
+          getSheetByName(name) {
+            return sheets[name] || null;
+          },
+        };
+      },
+      flush() {
+        flushCount += 1;
+      },
+    },
+  });
+
+  vm.runInContext(webappSource, ctx, { filename: 'WebApp.gs' });
+
+  function callApi(apiAction, params) {
+    const req = Object.assign({
+      apiAction,
+      token: 'test-admin-secret-token-12345678',
+    }, params || {});
+    ctx.__req = req;
+    return vm.runInContext('handleAdminApiRequest_(__req)', ctx);
+  }
+
+  return { ctx, sheets, callApi, getFlushCount: () => flushCount };
+}
+
+{
+  const failures = [];
+  const assert = (cond, msg) => { if (!cond) failures.push(msg); };
+
+  // 1) Normalizes notify_time and notify_earliest_time to zero-padded 24-hour HH:mm
+  const normalizedHarness = makeWebappApiHarness({
+    Settings: makeFakeAdminSheet([
+      ['enabled', 'TRUE', ''],
+      ['notify_time', '8:30:00', ''],
+      ['notify_lead_hours', '2', ''],
+      ['notify_earliest_time', '4:05:00', ''],
+    ]),
+  });
+  const normRes = normalizedHarness.callApi('get_settings');
+  assert(normRes.ok === true, 'get_settings should succeed');
+  assert(normRes.settings.notify_time === '08:30',
+    'notify_time should normalize to 08:30; got=' + String(normRes.settings.notify_time));
+  assert(normRes.settings.notify_earliest_time === '04:05',
+    'notify_earliest_time should normalize to 04:05; got=' + String(normRes.settings.notify_earliest_time));
+  assert(normRes.settings.notify_lead_hours === '2',
+    'notify_lead_hours should return 2; got=' + String(normRes.settings.notify_lead_hours));
+
+  // 2) Legacy sheet without notify_lead_hours / notify_earliest_time gets safe defaults
+  const legacyHarness = makeWebappApiHarness({
+    Settings: makeFakeAdminSheet([
+      ['enabled', 'TRUE', ''],
+      ['notify_time', '8:30', ''],
+    ]),
+  });
+  const legacyRes = legacyHarness.callApi('get_settings');
+  assert(legacyRes.settings.notify_time === '08:30',
+    'legacy notify_time should normalize to 08:30; got=' + String(legacyRes.settings.notify_time));
+  assert(legacyRes.settings.notify_lead_hours === '2',
+    'missing notify_lead_hours should default to 2; got=' + String(legacyRes.settings.notify_lead_hours));
+  assert(legacyRes.settings.notify_earliest_time === '04:00',
+    'missing notify_earliest_time should default to 04:00; got=' + String(legacyRes.settings.notify_earliest_time));
+
+  // 3) Early default notify_time (03:30) clamps defaulted notify_earliest_time to 03:30
+  const veryEarlyHarness = makeWebappApiHarness({
+    Settings: makeFakeAdminSheet([
+      ['enabled', 'TRUE', ''],
+      ['notify_time', '3:30', ''],
+    ]),
+  });
+  const veryEarlyRes = veryEarlyHarness.callApi('get_settings');
+  assert(veryEarlyRes.settings.notify_earliest_time === '03:30',
+    'missing notify_earliest_time with 03:30 default should clamp to 03:30; got=' + String(veryEarlyRes.settings.notify_earliest_time));
+
+  // 4) Explicit disabled values ('0' and '') are preserved, not overwritten by defaults
+  const disabledZeroHarness = makeWebappApiHarness({
+    Settings: makeFakeAdminSheet([
+      ['notify_time', '08:30', ''],
+      ['notify_lead_hours', '0', ''],
+      ['notify_earliest_time', '04:00', ''],
+    ]),
+  });
+  assert(disabledZeroHarness.callApi('get_settings').settings.notify_lead_hours === '0',
+    'explicit notify_lead_hours=0 must be preserved');
+
+  const disabledBlankHarness = makeWebappApiHarness({
+    Settings: makeFakeAdminSheet([
+      ['notify_time', '08:30', ''],
+      ['notify_lead_hours', '', ''],
+      ['notify_earliest_time', '', ''],
+    ]),
+  });
+  assert(disabledBlankHarness.callApi('get_settings').settings.notify_lead_hours === '',
+    'explicit blank notify_lead_hours must be preserved');
+
+  if (failures.length) {
+    console.error('FAIL testAdminSettingsRetrievalNormalizesAndDefaults: ' + failures.join('; '));
+    process.exitCode = 1;
+  } else {
+    console.log('PASS testAdminSettingsRetrievalNormalizesAndDefaults');
+  }
+}
+
+{
+  const failures = [];
+  const assert = (cond, msg) => { if (!cond) failures.push(msg); };
+  const validBase = [
+    ['enabled', 'TRUE', ''],
+    ['notify_time', '08:30', ''],
+    ['notify_lead_hours', '2', ''],
+    ['notify_earliest_time', '04:00', ''],
+    ['notion_database_id', '0123456789abcdef0123456789abcdef', ''],
+    ['line_group_id', 'C0123456789abcdef0123456789abcdef', ''],
+    ['logs_retention_days', '90', ''],
+    ['message_format', 'text', ''],
+  ];
+
+  function trySave(overrides) {
+    const h = makeWebappApiHarness({ Settings: makeFakeAdminSheet(validBase) });
+    const current = h.callApi('get_settings').settings;
+    const payload = Object.assign({
+      enabled: current.enabled,
+      notify_time: current.notify_time,
+      notify_lead_hours: current.notify_lead_hours,
+      notify_earliest_time: current.notify_earliest_time,
+      notion_database_id: current.notion_database_id,
+      line_group_id: current.line_group_id,
+      logs_retention_days: current.logs_retention_days,
+      message_format: current.message_format,
+      _version: current._version,
+    }, overrides);
+    return h.callApi('save_settings', { data: JSON.stringify(payload) });
+  }
+
+  // Invalid cases must fail validation
+  [
+    ['single-digit notify_time', { notify_time: '8:30' }],
+    ['out-of-range notify_time', { notify_time: '24:00' }],
+    ['AM/PM notify_time', { notify_time: '08:30 AM' }],
+    ['single-digit notify_earliest_time', { notify_earliest_time: '4:00' }],
+    ['out-of-range notify_earliest_time', { notify_earliest_time: '25:00' }],
+    ['AM/PM notify_earliest_time', { notify_earliest_time: '04:00 AM' }],
+    ['negative lead hours', { notify_lead_hours: '-1' }],
+    ['lead hours > 12', { notify_lead_hours: '13' }],
+    ['fractional lead hours', { notify_lead_hours: '1.5' }],
+    ['non-numeric lead hours', { notify_lead_hours: 'abc' }],
+    ['earliest > notify_time when active', { notify_time: '08:00', notify_lead_hours: '2', notify_earliest_time: '08:01' }],
+    ['blank earliest when active', { notify_lead_hours: '2', notify_earliest_time: '' }],
+  ].forEach(([label, overrides]) => {
+    const res = trySave(overrides);
+    assert(res.ok === false, label + ' should be rejected; got=' + JSON.stringify(res));
+  });
+
+  // Valid boundary cases must succeed
+  [
+    ['boundary 00:00 and 23:59 with lead 12', { notify_time: '23:59', notify_lead_hours: '12', notify_earliest_time: '00:00' }],
+    ['earliest equal to notify_time when active', { notify_time: '08:00', notify_lead_hours: '1', notify_earliest_time: '08:00' }],
+    ['lead 0 allows earliest > notify_time', { notify_time: '08:00', notify_lead_hours: '0', notify_earliest_time: '09:00' }],
+    ['lead 0 allows blank earliest', { notify_time: '08:00', notify_lead_hours: '0', notify_earliest_time: '' }],
+    ['blank lead allows blank earliest', { notify_time: '08:00', notify_lead_hours: '', notify_earliest_time: '' }],
+  ].forEach(([label, overrides]) => {
+    const res = trySave(overrides);
+    assert(res.ok === true, label + ' should succeed; got=' + JSON.stringify(res));
+  });
+
+  if (failures.length) {
+    console.error('FAIL testAdminSettingsDynamicTimingValidation: ' + failures.join('; '));
+    process.exitCode = 1;
+  } else {
+    console.log('PASS testAdminSettingsDynamicTimingValidation');
+  }
+}
+
+{
+  const failures = [];
+  const assert = (cond, msg) => { if (!cond) failures.push(msg); };
+
+  const settingsSheet = makeFakeAdminSheet([
+    ['enabled', 'TRUE', 'เปิด/ปิดระบบ'],
+    ['notify_time', '8:30:00', 'เวลาส่ง'],
+    ['notion_database_id', '0123456789abcdef0123456789abcdef', 'Notion DB'],
+    ['line_group_id', 'C0123456789abcdef0123456789abcdef', 'LINE Group'],
+    ['logs_retention_days', 90, 'เก็บประวัติ'],
+    ['message_format', 'text', 'รูปแบบข้อความ'],
+  ], [
+    ['', '', ''],
+    ['', '', ''],
+    ['', '', ''],
+    ['', '', ''],
+    ['', '', ''],
+    ['', '=LOWER("TEXT")', ''],
+  ]);
+  const h = makeWebappApiHarness({ Settings: settingsSheet });
+
+  const initial = h.callApi('get_settings').settings;
+  const oldVersion = initial._version;
+
+  // Invalid save must not mutate or append rows
+  const invalidSave = h.callApi('save_settings', {
+    data: JSON.stringify({
+      notify_time: '08:00',
+      notify_lead_hours: '2',
+      notify_earliest_time: '09:00',
+      _version: oldVersion,
+    }),
+  });
+  assert(invalidSave.ok === false, 'invalid save must fail');
+  assert(settingsSheet.appendedRows.length === 0, 'invalid save must not append rows');
+
+  // Valid save upserts missing notify_lead_hours and notify_earliest_time with descriptions
+  const firstSave = h.callApi('save_settings', {
+    data: JSON.stringify({
+      notify_time: '08:00',
+      notify_lead_hours: '3',
+      notify_earliest_time: '04:30',
+      _version: oldVersion,
+    }),
+  });
+  assert(firstSave.ok === true, 'upsert save should succeed; got=' + JSON.stringify(firstSave));
+
+  const afterUpsert = h.callApi('get_settings').settings;
+  assert(afterUpsert.notify_time === '08:00', 'updated notify_time should be 08:00; got=' + String(afterUpsert.notify_time));
+  assert(afterUpsert.notify_lead_hours === '3', 'upserted notify_lead_hours should be 3; got=' + String(afterUpsert.notify_lead_hours));
+  assert(afterUpsert.notify_earliest_time === '04:30', 'upserted notify_earliest_time should be 04:30; got=' + String(afterUpsert.notify_earliest_time));
+  assert(afterUpsert._version !== oldVersion, '_version must advance after upsert');
+
+  // Verify descriptions were written and _version was not appended as a row
+  const appendedKeys = settingsSheet.appendedRows.map(row => row[0]);
+  assert(appendedKeys.includes('notify_lead_hours'), 'notify_lead_hours row must be appended');
+  assert(appendedKeys.includes('notify_earliest_time'), 'notify_earliest_time row must be appended');
+  assert(!appendedKeys.includes('_version'), '_version must never be appended as a setting row');
+  settingsSheet.appendedRows.forEach(row => {
+    assert(String(row[2] || '').trim().length > 0, 'appended row ' + row[0] + ' must include description');
+  });
+
+  // Untouched rows must keep their original number type and formula
+  assert(typeof settingsSheet.rows[6][1] === 'number' && settingsSheet.rows[6][1] === 90,
+    'untouched numeric row must keep its number type; got=' + typeof settingsSheet.rows[6][1] + ' ' + settingsSheet.rows[6][1]);
+  assert(settingsSheet.formulas[7][1] === '=LOWER("TEXT")',
+    'untouched formula row must keep its formula; got=' + String(settingsSheet.formulas[7][1]));
+
+  // Optimistic locking rejects stale version
+  const staleSave = h.callApi('save_settings', {
+    data: JSON.stringify({
+      notify_lead_hours: '1',
+      _version: oldVersion,
+    }),
+  });
+  assert(staleSave.ok === false && /แก้ไขโดยผู้อื่น/.test(String(staleSave.error || '')),
+    'stale _version save must fail optimistic lock; got=' + JSON.stringify(staleSave));
+
+  // Subsequent save updates in place without duplicating rows
+  const rowCountBeforeUpdate = settingsSheet.getLastRow();
+  const secondSave = h.callApi('save_settings', {
+    data: JSON.stringify({
+      notify_lead_hours: '0',
+      notify_earliest_time: '05:00',
+      _version: afterUpsert._version,
+    }),
+  });
+  assert(secondSave.ok === true, 'in-place update after upsert should succeed; got=' + JSON.stringify(secondSave));
+  assert(settingsSheet.getLastRow() === rowCountBeforeUpdate,
+    'in-place update must not duplicate rows; before=' + rowCountBeforeUpdate + ', after=' + settingsSheet.getLastRow());
+  const afterSecond = h.callApi('get_settings').settings;
+  assert(afterSecond.notify_lead_hours === '0', 'updated notify_lead_hours should be 0; got=' + String(afterSecond.notify_lead_hours));
+  assert(afterSecond.notify_earliest_time === '05:00', 'updated notify_earliest_time should be 05:00; got=' + String(afterSecond.notify_earliest_time));
+
+  if (failures.length) {
+    console.error('FAIL testAdminSettingsSaveUpsertsMissingDynamicKeysSafely: ' + failures.join('; '));
+    process.exitCode = 1;
+  } else {
+    console.log('PASS testAdminSettingsSaveUpsertsMissingDynamicKeysSafely');
+  }
+}
+
+{
+  const failures = [];
+  const assert = (cond, msg) => { if (!cond) failures.push(msg); };
+
+  const activeHarness = makeWebappApiHarness({
+    Settings: makeFakeAdminSheet([
+      ['enabled', 'TRUE', ''],
+      ['notify_time', '8:30:00', ''],
+      ['notify_lead_hours', '2', ''],
+      ['notify_earliest_time', '4:00:00', ''],
+      ['message_format', 'flex', ''],
+    ]),
+  });
+  const activeRes = activeHarness.callApi('get_overview');
+  assert(activeRes.ok === true, 'get_overview should succeed');
+  assert(activeRes.settings.notify_time === '08:30',
+    'overview notify_time should be 08:30; got=' + String(activeRes.settings.notify_time));
+  assert(activeRes.settings.notify_lead_hours === '2',
+    'overview notify_lead_hours should be 2; got=' + String(activeRes.settings.notify_lead_hours));
+  assert(activeRes.settings.notify_earliest_time === '04:00',
+    'overview notify_earliest_time should be 04:00; got=' + String(activeRes.settings.notify_earliest_time));
+
+  const disabledHarness = makeWebappApiHarness({
+    Settings: makeFakeAdminSheet([
+      ['enabled', 'TRUE', ''],
+      ['notify_time', '08:30', ''],
+      ['notify_lead_hours', '0', ''],
+      ['notify_earliest_time', '04:00', ''],
+      ['message_format', 'text', ''],
+    ]),
+  });
+  const disabledRes = disabledHarness.callApi('get_overview');
+  assert(disabledRes.settings.notify_lead_hours === '0',
+    'overview disabled notify_lead_hours should be 0; got=' + String(disabledRes.settings.notify_lead_hours));
+
+  const legacyHarness = makeWebappApiHarness({
+    Settings: makeFakeAdminSheet([
+      ['enabled', 'TRUE', ''],
+      ['notify_time', '8:00', ''],
+      ['message_format', 'text', ''],
+    ]),
+  });
+  const legacyRes = legacyHarness.callApi('get_overview');
+  assert(legacyRes.settings.notify_time === '08:00', 'legacy overview notify_time should be 08:00');
+  assert(legacyRes.settings.notify_lead_hours === '2', 'legacy overview notify_lead_hours should default to 2');
+  assert(legacyRes.settings.notify_earliest_time === '04:00', 'legacy overview notify_earliest_time should default to 04:00');
+
+  if (failures.length) {
+    console.error('FAIL testAdminOverviewReturnsDynamicTiming: ' + failures.join('; '));
+    process.exitCode = 1;
+  } else {
+    console.log('PASS testAdminOverviewReturnsDynamicTiming');
+  }
+}
 const logPageWindows = vm.runInContext(`({
   first: logPageWindow_(1, 15, 32),
   last: logPageWindow_(3, 15, 32),
