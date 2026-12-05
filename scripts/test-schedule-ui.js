@@ -4098,6 +4098,320 @@ async function run() {
     );
   }
 
+  // --------------------------------------------------------
+  // SCHED-UI-20A:
+  //
+  // #miniCal must stay hidden during loading and error states
+  // (preventing an empty card bar below month navigation) and
+  // become visible once a month renders.
+  // --------------------------------------------------------
+  {
+    const miniCalVisibilityFailures = [];
+    const miniCalTagMatch = html.match(/<div[^>]*id="miniCal"[^>]*>/);
+    const miniCalTag = miniCalTagMatch ? miniCalTagMatch[0] : '';
+    if (!miniCalTag || !miniCalTag.includes('hidden')) {
+      miniCalVisibilityFailures.push('initial #miniCal markup must start hidden before first month renders');
+    }
+
+    let releaseFetch = null;
+    resetScheduleState();
+    fetchImpl = async () =>
+      new Promise(resolve => {
+        releaseFetch = () => resolve(okScheduleResponse('2026-12', { viewMonths: { back: 0, fwd: 0 } }));
+      });
+
+    const pending = ui.loadMonth('2026-12');
+    await Promise.resolve();
+    const miniCalEl = document.getElementById('miniCal');
+    if (!miniCalEl.classList.contains('hidden')) {
+      miniCalVisibilityFailures.push('#miniCal must be hidden while skeleton loading is active');
+    }
+
+    if (releaseFetch) releaseFetch();
+    await pending;
+    if (miniCalEl.classList.contains('hidden')) {
+      miniCalVisibilityFailures.push('#miniCal must become visible once month render completes');
+    }
+
+    resetScheduleState();
+    fetchImpl = async () => {
+      throw new Error('miniCal visibility error probe');
+    };
+    await ui.loadMonth('2026-12');
+    if (!miniCalEl.classList.contains('hidden')) {
+      miniCalVisibilityFailures.push('#miniCal must be hidden when viewError is active');
+    }
+
+    resetScheduleState();
+    assert(
+      miniCalVisibilityFailures.length === 0,
+      'SCHED-UI-20A miniCal loading/error visibility failed: ' +
+        miniCalVisibilityFailures.join('; ')
+    );
+  }
+
+  // --------------------------------------------------------
+  // SCHED-UI-20B:
+  //
+  // Month picker options must meet 44px touch height (min-h-11)
+  // with explicit focus-visible outline, #monthPicker must cap
+  // its width within the viewport for 200% zoom safety, and
+  // closing/selecting via monthPicker must return focus to
+  // #btnMonth.
+  // --------------------------------------------------------
+  {
+    const pickerA11yFailures = [];
+    const RealDate = context.Date;
+    const btnMonth = document.getElementById('btnMonth');
+    const originalFocus = btnMonth.focus;
+    let monthBtnFocusCount = 0;
+
+    try {
+      context.Date = createFixedDateClass(RealDate, '2026-12-05T03:00:00Z');
+      resetScheduleState();
+      btnMonth.focus = () => { monthBtnFocusCount += 1; };
+
+      const pickerTagMatch = html.match(/<div[^>]*id="monthPicker"[^>]*>/);
+      const pickerTag = pickerTagMatch ? pickerTagMatch[0] : '';
+      if (!pickerTag.includes('max-w-[calc(100vw-2rem)]')) {
+        pickerA11yFailures.push('#monthPicker must cap width with max-w-[calc(100vw-2rem)] for 200% text zoom');
+      }
+
+      fetchImpl = async (_url, opts) => {
+        const body = JSON.parse((opts && opts.body) || '{}');
+        return okScheduleResponse(body.month || '2026-12', { viewMonths: { back: -1, fwd: 2 } });
+      };
+      await ui.loadMonth('2026-12');
+
+      // Open month picker
+      btnMonth.listeners.click();
+      const pickerEl = document.getElementById('monthPicker');
+      const optionMatches = [...pickerEl.innerHTML.matchAll(/<button\b[^>]*data-month="([^"]+)"[^>]*>/g)];
+      if (optionMatches.length < 4) {
+        pickerA11yFailures.push('expected >=4 month options in monthPicker; got=' + optionMatches.length);
+      }
+      optionMatches.forEach(m => {
+        if (!m[0].includes('min-h-11')) {
+          pickerA11yFailures.push('month option ' + m[1] + ' must meet 44px touch height (min-h-11)');
+        }
+        if (!m[0].includes('focus-visible:outline')) {
+          pickerA11yFailures.push('month option ' + m[1] + ' must have explicit focus-visible:outline');
+        }
+      });
+
+      // Selecting the already-active month closes picker and returns focus to #btnMonth
+      monthBtnFocusCount = 0;
+      pickerEl.listeners.click({
+        target: { closest: sel => (sel === '[data-month]' ? { dataset: { month: '2026-12' } } : null) },
+      });
+      if (!pickerEl.classList.contains('hidden')) {
+        pickerA11yFailures.push('clicking active month option must close monthPicker');
+      }
+      if (monthBtnFocusCount !== 1) {
+        pickerA11yFailures.push('clicking active month option must return focus to #btnMonth; count=' + monthBtnFocusCount);
+      }
+
+      // Selecting a different month loads it and returns focus to #btnMonth once complete
+      btnMonth.listeners.click();
+      monthBtnFocusCount = 0;
+      await pickerEl.listeners.click({
+        target: { closest: sel => (sel === '[data-month]' ? { dataset: { month: '2027-01' } } : null) },
+      });
+      await flushAsync();
+      if (ui.state.month !== '2027-01') {
+        pickerA11yFailures.push('selecting 2027-01 from monthPicker must load 2027-01; got=' + ui.state.month);
+      }
+      if (monthBtnFocusCount !== 1) {
+        pickerA11yFailures.push('selecting a new month must return focus to #btnMonth after load; count=' + monthBtnFocusCount);
+      }
+    } finally {
+      btnMonth.focus = originalFocus;
+      context.Date = RealDate;
+      resetScheduleState();
+    }
+
+    assert(
+      pickerA11yFailures.length === 0,
+      'SCHED-UI-20B month picker accessibility & focus return failed: ' +
+        pickerA11yFailures.join('; ')
+    );
+  }
+
+  // --------------------------------------------------------
+  // SCHED-UI-20C:
+  //
+  // Pressing Escape while focus is inside an expanded mobile
+  // mini-calendar collapses it and returns focus to
+  // #btnMiniCalToggle; when #monthPicker is open, Escape
+  // closes #monthPicker first without collapsing #miniCal.
+  // --------------------------------------------------------
+  {
+    const miniCalEscFailures = [];
+    const RealDate = context.Date;
+    const btnMiniCalToggle = document.getElementById('btnMiniCalToggle');
+    const btnMonth = document.getElementById('btnMonth');
+    const origToggleFocus = btnMiniCalToggle.focus;
+    const origMonthFocus = btnMonth.focus;
+    const origActive = document.activeElement;
+    const origOffsetParent = btnMiniCalToggle.offsetParent;
+    let toggleFocusCount = 0;
+    let monthFocusCount = 0;
+
+    try {
+      context.Date = createFixedDateClass(RealDate, '2026-12-05T03:00:00Z');
+      resetScheduleState();
+      btnMiniCalToggle.focus = () => { toggleFocusCount += 1; };
+      btnMonth.focus = () => { monthFocusCount += 1; };
+
+      fetchImpl = async () => okScheduleResponse('2026-12', {
+        viewMonths: { back: -1, fwd: 2 },
+        items: [{ date: '2026-12-05', time: '09:00', title: 'งานวันนี้' }],
+      });
+      await ui.loadMonth('2026-12');
+
+      // Expand mini-calendar
+      document.getElementById('miniCal').listeners.click({
+        target: { closest: sel => (sel === '[data-mini-cal-toggle]' ? btnMiniCalToggle : null) },
+      });
+      if (!ui.state.miniCalOpen) {
+        miniCalEscFailures.push('precondition failed: miniCal should be open');
+      }
+
+      // If monthPicker is open, Escape closes monthPicker first without collapsing miniCal
+      btnMonth.listeners.click();
+      document.activeElement = { closest: sel => (sel === '#miniCal' ? document.getElementById('miniCal') : null) };
+      document.dispatchEvent('keydown', { key: 'Escape' });
+      if (!document.getElementById('monthPicker').classList.contains('hidden')) {
+        miniCalEscFailures.push('Escape must close open monthPicker first');
+      }
+      if (!ui.state.miniCalOpen) {
+        miniCalEscFailures.push('Escape closing monthPicker must not collapse miniCal at the same time');
+      }
+      if (monthFocusCount !== 1) {
+        miniCalEscFailures.push('Escape closing monthPicker must return focus to #btnMonth; count=' + monthFocusCount);
+      }
+
+      // Now with monthPicker closed and focus inside #miniCal, Escape collapses miniCal and focuses #btnMiniCalToggle
+      toggleFocusCount = 0;
+      document.activeElement = { closest: sel => (sel === '#miniCal' ? document.getElementById('miniCal') : null) };
+      document.dispatchEvent('keydown', { key: 'Escape' });
+      if (ui.state.miniCalOpen) {
+        miniCalEscFailures.push('Escape while focused inside expanded mobile miniCal must collapse miniCal');
+      }
+      if (toggleFocusCount !== 1) {
+        miniCalEscFailures.push('Escape collapsing miniCal must return focus to #btnMiniCalToggle; count=' + toggleFocusCount);
+      }
+      const calHtmlAfter = document.getElementById('miniCal').innerHTML;
+      if (!calHtmlAfter.includes('aria-expanded="false"')) {
+        miniCalEscFailures.push('miniCal toggle must reflect aria-expanded="false" after Escape collapse');
+      }
+      // Desktop guard: when #btnMiniCalToggle is hidden (offsetParent === null), Escape must not collapse miniCal
+      document.getElementById('miniCal').listeners.click({
+        target: { closest: sel => (sel === '[data-mini-cal-toggle]' ? btnMiniCalToggle : null) },
+      });
+      toggleFocusCount = 0;
+      btnMiniCalToggle.offsetParent = null;
+      document.activeElement = { closest: sel => (sel === '#miniCal' ? document.getElementById('miniCal') : null) };
+      document.dispatchEvent('keydown', { key: 'Escape' });
+      if (!ui.state.miniCalOpen) {
+        miniCalEscFailures.push('Escape must not collapse desktop miniCal when toggle button is hidden (offsetParent === null)');
+      }
+      if (toggleFocusCount !== 0) {
+        miniCalEscFailures.push('Escape on desktop must not focus hidden #btnMiniCalToggle; count=' + toggleFocusCount);
+      }
+
+      // Already-handled Escape (defaultPrevented) must not bubble into collapsing miniCal
+      btnMiniCalToggle.offsetParent = origOffsetParent;
+      document.dispatchEvent('keydown', { key: 'Escape', defaultPrevented: true });
+      if (!ui.state.miniCalOpen) {
+        miniCalEscFailures.push('already-handled Escape (defaultPrevented) must not collapse miniCal');
+      }
+    } finally {
+      btnMiniCalToggle.focus = origToggleFocus;
+      btnMiniCalToggle.offsetParent = origOffsetParent;
+      btnMonth.focus = origMonthFocus;
+      document.activeElement = origActive;
+      context.Date = RealDate;
+      resetScheduleState();
+    }
+
+    assert(
+      miniCalEscFailures.length === 0,
+      'SCHED-UI-20C miniCal Escape dismissal failed: ' +
+        miniCalEscFailures.join('; ')
+    );
+  }
+
+  // --------------------------------------------------------
+  // SCHED-UI-20D:
+  //
+  // Cross-viewport visual QA & a11y polish contracts:
+  // - Rem-based font sizes (no fixed px text-[Npx]) so 200%
+  //   text zoom scales all typography proportionally
+  // - Wrapping header and login CTA prevent text collapse at
+  //   200% text zoom on 360px viewports
+  // - #searchInput suppresses duplicate native webkit cancel
+  //   icon next to #btnClearSearch
+  // - #filterChips scroll strip includes vertical/horizontal
+  //   clearance so focus-visible outlines are never clipped
+  // - #btnPrev and #btnNext stay shrink-0 at 44x44px
+  // --------------------------------------------------------
+  {
+    const a11yPolishFailures = [];
+
+    const fixedPxTextMatches = html.match(/text-\[\d+px\]/g) || [];
+    if (fixedPxTextMatches.length > 0) {
+      a11yPolishFailures.push(
+        'Schedule Viewer must use rem-based font sizes for 200% text zoom; found fixed px classes: ' +
+          [...new Set(fixedPxTextMatches)].join(', ')
+      );
+    }
+
+    const searchInputMatch = html.match(/<input[^>]*id="searchInput"[^>]*>/);
+    const searchInputTag = searchInputMatch ? searchInputMatch[0] : '';
+    if (!searchInputTag.includes('::-webkit-search-cancel-button')) {
+      a11yPolishFailures.push('#searchInput must hide native webkit search cancel button to avoid duplicating #btnClearSearch');
+    }
+
+    const filterChipsMatch = html.match(/<div[^>]*id="filterChips"[^>]*>/);
+    const filterChipsTag = filterChipsMatch ? filterChipsMatch[0] : '';
+    if (!filterChipsTag.includes('py-1.5')) {
+      a11yPolishFailures.push('#filterChips must reserve vertical clearance (py-1.5) so chip focus-visible rings are not clipped');
+    }
+
+    const headerMatch = html.match(/<header\b[^>]*>[\s\S]*?<\/header>/);
+    const headerHtml = headerMatch ? headerMatch[0] : '';
+    if (!headerHtml.includes('flex-wrap')) {
+      a11yPolishFailures.push('header bar must allow flex-wrap so 200% text zoom on 360px does not crush the title');
+    }
+
+    const loginCtaMatch = html.match(/<section[^>]*id="loginCta"[^>]*>[\s\S]*?<\/section>/);
+    const loginCtaHtml = loginCtaMatch ? loginCtaMatch[0] : '';
+    if (!loginCtaHtml.includes('flex-wrap')) {
+      a11yPolishFailures.push('loginCta must allow flex-wrap for 200% text zoom safety');
+    }
+
+    ['btnPrev', 'btnNext'].forEach(id => {
+      const m = html.match(new RegExp('<button[^>]*id="' + id + '"[^>]*>'));
+      if (!m || !m[0].includes('shrink-0')) {
+        a11yPolishFailures.push('#' + id + ' must include shrink-0 to preserve 44x44px touch target');
+      }
+    });
+
+    if (!html.includes('lg:grid-cols-[336px_minmax(0,1fr)]')) {
+      a11yPolishFailures.push('desktop sidebar must reserve 336px so mini-calendar day cells remain >=44px wide');
+    }
+    if (!html.includes('focus-visible:z-10')) {
+      a11yPolishFailures.push('mini-calendar day buttons must raise focus-visible:z-10 so outlines are not clipped by adjacent cells');
+    }
+
+    assert(
+      a11yPolishFailures.length === 0,
+      'SCHED-UI-20D cross-viewport & 200% zoom a11y polish failed: ' +
+        a11yPolishFailures.join('; ')
+    );
+  }
+
   console.log(
     'PASS testScheduleRuntimeReliability'
   );
