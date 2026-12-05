@@ -548,6 +548,7 @@ testLineVerifier('webapp', webappVerifierSources, token => 'verifyAdminLineToken
 }
 
 try {
+  execFileSync(process.execPath, [path.resolve(__dirname, 'test-notification-orchestrator.js')], { stdio: 'inherit' });
   execFileSync(process.execPath, [path.resolve(__dirname, 'test-liff-ui.js')], { stdio: 'inherit' });
   execFileSync(process.execPath, [path.resolve(__dirname, 'test-schedule-ui.js')], { stdio: 'inherit' });
   execFileSync(process.execPath, [path.resolve(__dirname, 'test-admin-ui.js')], { stdio: 'inherit' });

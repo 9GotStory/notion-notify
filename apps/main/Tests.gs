@@ -7,6 +7,8 @@ function runUnitTests() {
   const tests = [
     testNormalizeScheduleTime_,
     testNotificationConfigurationReady_,
+    testResolveEffectiveNotifyTime_,
+    testMorningSendWindow_,
     testNextScheduledDate_,
     testThaiDateLabel_,
     testWeekend_,
@@ -117,13 +119,137 @@ function testNormalizeScheduleTime_() {
 function testNotificationConfigurationReady_() {
   const valid = {
     notify_time: '08:30',
+    notify_lead_hours: '2',
+    notify_earliest_time: '04:00',
     notion_database_id: '0123456789abcdef0123456789abcdef',
     line_group_id: 'C0123456789abcdef0123456789abcdef',
   };
   assertTrue_(notificationConfigurationReady_(valid));
-  assertTrue_(notificationConfigurationReady_(Object.assign({}, valid, { notify_time: '8:30' })));
+  assertTrue_(notificationConfigurationReady_(Object.assign({}, valid, { notify_time: '8:30', notify_earliest_time: '4:00' })));
+  assertTrue_(notificationConfigurationReady_(Object.assign({}, valid, { notify_lead_hours: undefined, notify_earliest_time: undefined })));
+  assertTrue_(notificationConfigurationReady_(Object.assign({}, valid, { notify_time: '03:30', notify_lead_hours: undefined, notify_earliest_time: undefined })));
+  assertTrue_(notificationConfigurationReady_(Object.assign({}, valid, { notify_lead_hours: '12', notify_earliest_time: '08:30' })));
+  assertTrue_(notificationConfigurationReady_(Object.assign({}, valid, { notify_lead_hours: '0', notify_earliest_time: '09:00' })));
+  assertTrue_(notificationConfigurationReady_(Object.assign({}, valid, { notify_lead_hours: '', notify_earliest_time: '' })));
+
   assertFalse_(notificationConfigurationReady_(Object.assign({}, valid, { notion_database_id: 'your_notion_database_id' })));
   assertFalse_(notificationConfigurationReady_(Object.assign({}, valid, { line_group_id: 'not-a-group' })));
+  assertFalse_(notificationConfigurationReady_(Object.assign({}, valid, { notify_time: '24:00' })));
+  assertFalse_(notificationConfigurationReady_(Object.assign({}, valid, { notify_lead_hours: '-1' })));
+  assertFalse_(notificationConfigurationReady_(Object.assign({}, valid, { notify_lead_hours: '13' })));
+  assertFalse_(notificationConfigurationReady_(Object.assign({}, valid, { notify_lead_hours: '1.5' })));
+  assertFalse_(notificationConfigurationReady_(Object.assign({}, valid, { notify_lead_hours: 'abc' })));
+  assertFalse_(notificationConfigurationReady_(Object.assign({}, valid, { notify_earliest_time: '' })));
+  assertFalse_(notificationConfigurationReady_(Object.assign({}, valid, { notify_earliest_time: '25:00' })));
+  assertFalse_(notificationConfigurationReady_(Object.assign({}, valid, { notify_earliest_time: '08:31' })));
+}
+
+function testResolveEffectiveNotifyTime_() {
+  const baseDate = new Date('2026-08-06T04:00:00+07:00');
+  const baseSettings = {
+    notify_time: '08:00',
+    notify_lead_hours: '2',
+    notify_earliest_time: '04:00',
+  };
+
+  // Early 06:00 Timed Task pulls Effective Notify Time to 04:00
+  const early = resolveEffectiveNotifyTime_(baseDate, [
+    { title: 'ออกหน่วยตรวจคัดกรอง', start: '2026-08-06T06:00:00+07:00', isDatetime: true, status: 'ยืนยันแล้ว' },
+    { title: 'ประชุมทีม', start: '2026-08-06T09:00:00+07:00', isDatetime: true, status: 'ยืนยันแล้ว' },
+  ], baseSettings);
+  assertEqual_(early.effectiveTime, '04:00');
+  assertEqual_(early.effectiveDate.toISOString(), '2026-08-05T21:00:00.000Z');
+  assertTrue_(early.shifted);
+  assertEqual_(early.earliestTask.startTime, '06:00');
+  assertEqual_(early.earliestTask.title, 'ออกหน่วยตรวจคัดกรอง');
+
+  // 07:30 Timed Task pulls Effective Notify Time to 05:30
+  const midMorning = resolveEffectiveNotifyTime_(baseDate, [
+    { title: 'พิธีเปิด', start: '2026-08-06T07:30:00+07:00', isDatetime: true, status: 'ยืนยันแล้ว' },
+  ], baseSettings);
+  assertEqual_(midMorning.effectiveTime, '05:30');
+  assertTrue_(midMorning.shifted);
+
+  // Timed Tasks at 01:00 and 05:00 clamp at same-day Earliest Notify Time (04:00) without crossing midnight
+  const oneAm = resolveEffectiveNotifyTime_(baseDate, [
+    { title: 'เวรดึก', start: '2026-08-06T01:00:00+07:00', isDatetime: true, status: 'ยืนยันแล้ว' },
+  ], baseSettings);
+  assertEqual_(oneAm.effectiveTime, '04:00');
+  assertEqual_(oneAm.effectiveDate.toISOString(), '2026-08-05T21:00:00.000Z');
+  assertTrue_(oneAm.shifted);
+
+  const fiveAm = resolveEffectiveNotifyTime_(baseDate, [
+    { title: 'ตักบาตรเช้า', start: '2026-08-06T05:00:00+07:00', isDatetime: true, status: 'ยืนยันแล้ว' },
+  ], baseSettings);
+  assertEqual_(fiveAm.effectiveTime, '04:00');
+  assertTrue_(fiveAm.shifted);
+
+  // Late task (13:00) and boundary task (10:00) never delay past Default Notify Time
+  const late = resolveEffectiveNotifyTime_(baseDate, [
+    { title: 'ประชุมบ่าย', start: '2026-08-06T13:00:00+07:00', isDatetime: true, status: 'ยืนยันแล้ว' },
+  ], baseSettings);
+  assertEqual_(late.effectiveTime, '08:00');
+  assertFalse_(late.shifted);
+
+  const boundary = resolveEffectiveNotifyTime_(baseDate, [
+    { title: 'ประชุมสาย', start: '2026-08-06T10:00:00+07:00', isDatetime: true, status: 'ยืนยันแล้ว' },
+  ], baseSettings);
+  assertEqual_(boundary.effectiveTime, '08:00');
+  assertFalse_(boundary.shifted);
+
+  // UTC timestamp that lands on today 06:00 in Asia/Bangkok qualifies
+  const utcTask = resolveEffectiveNotifyTime_(baseDate, [
+    { title: 'งานเวลา UTC', start: '2026-08-05T23:00:00Z', isDatetime: true, status: 'ยืนยันแล้ว' },
+  ], baseSettings);
+  assertEqual_(utcTask.effectiveTime, '04:00');
+  assertTrue_(utcTask.shifted);
+  assertEqual_(utcTask.earliestTask.startTime, '06:00');
+
+  // Non-qualifying items never pull Effective Notify Time earlier
+  const nonQualifying = resolveEffectiveNotifyTime_(baseDate, [
+    { title: 'งานทั้งวัน', start: '2026-08-06', isDatetime: false, status: 'ยืนยันแล้ว' },
+    { title: 'งานเที่ยงคืนไทย', start: '2026-08-06T00:00:00+07:00', isDatetime: true, status: 'ยืนยันแล้ว' },
+    { title: 'งานเที่ยงคืน UTC', start: '2026-08-05T17:00:00Z', isDatetime: true, status: 'ยืนยันแล้ว' },
+    { title: 'อบรม 3 วัน (วันที่ 2)', start: '2026-08-05T06:00:00+07:00', end: '2026-08-07T16:00:00+07:00', isDatetime: true, status: 'ยืนยันแล้ว' },
+    { title: 'งานร่างเช้า', start: '2026-08-06T06:00:00+07:00', isDatetime: true, status: 'ร่าง' },
+    { title: 'งานยกเลิกเช้า', start: '2026-08-06T06:00:00+07:00', isDatetime: true, status: 'ยกเลิก' },
+    { title: '🎂 วันเกิด สมชาย ใจดี', start: '2026-08-06T00:00:00Z', isDatetime: false, isBirthday: true, status: 'ยืนยันแล้ว' },
+  ], baseSettings);
+  assertEqual_(nonQualifying.effectiveTime, '08:00');
+  assertFalse_(nonQualifying.shifted);
+  assertEqual_(nonQualifying.earliestTask, null);
+
+  // Lead Time 0 or blank disables dynamic shifting
+  const zeroLead = resolveEffectiveNotifyTime_(baseDate, [
+    { title: 'ออกหน่วย', start: '2026-08-06T06:00:00+07:00', isDatetime: true, status: 'ยืนยันแล้ว' },
+  ], Object.assign({}, baseSettings, { notify_lead_hours: '0' }));
+  assertEqual_(zeroLead.effectiveTime, '08:00');
+  assertFalse_(zeroLead.shifted);
+
+  const blankLead = resolveEffectiveNotifyTime_(baseDate, [
+    { title: 'ออกหน่วย', start: '2026-08-06T06:00:00+07:00', isDatetime: true, status: 'ยืนยันแล้ว' },
+  ], Object.assign({}, baseSettings, { notify_lead_hours: '' }));
+  assertEqual_(blankLead.effectiveTime, '08:00');
+  assertFalse_(blankLead.shifted);
+}
+
+function testMorningSendWindow_() {
+  const dynamicSettings = { notify_time: '08:00', notify_lead_hours: '2', notify_earliest_time: '04:00' };
+  const dynamicWin = morningSendWindow_(new Date('2026-08-06T06:00:00+07:00'), dynamicSettings);
+  assertEqual_(dynamicWin.startDate.toISOString(), '2026-08-05T21:00:00.000Z'); // 04:00+07
+  assertEqual_(dynamicWin.endDate.toISOString(), '2026-08-06T02:00:00.000Z'); // 09:00+07
+  assertFalse_(isWithinMorningSendWindow_(new Date('2026-08-06T03:59:00+07:00'), dynamicSettings));
+  assertTrue_(isWithinMorningSendWindow_(new Date('2026-08-06T04:00:00+07:00'), dynamicSettings));
+  assertTrue_(isWithinMorningSendWindow_(new Date('2026-08-06T09:00:00+07:00'), dynamicSettings));
+  assertFalse_(isWithinMorningSendWindow_(new Date('2026-08-06T09:01:00+07:00'), dynamicSettings));
+  assertFalse_(isWithinMorningSendWindow_(new Date('2026-08-06T14:00:00+07:00'), dynamicSettings));
+
+  const disabledSettings = { notify_time: '08:00', notify_lead_hours: '0', notify_earliest_time: '04:00' };
+  const disabledWin = morningSendWindow_(new Date('2026-08-06T06:00:00+07:00'), disabledSettings);
+  assertEqual_(disabledWin.startDate.toISOString(), '2026-08-06T01:00:00.000Z'); // 08:00+07
+  assertEqual_(disabledWin.endDate.toISOString(), '2026-08-06T02:00:00.000Z'); // 09:00+07
+  assertFalse_(isWithinMorningSendWindow_(new Date('2026-08-06T07:45:00+07:00'), disabledSettings));
+  assertTrue_(isWithinMorningSendWindow_(new Date('2026-08-06T08:00:00+07:00'), disabledSettings));
 }
 
 function testNextScheduledDate_() {

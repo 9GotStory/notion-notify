@@ -1,14 +1,15 @@
 /**
  * ระบบแจ้งเตือนงานเข้ากลุ่ม LINE รายวัน — ดึงข้อมูลจาก Notion database "ปฏิทินการปฏิบัติงาน"
- * - ใช้ one-time trigger นัดเวลาส่งครั้งถัดไปตาม notify_time โดยตรง
- *   เมื่อทำงานเสร็จจะสร้าง trigger สำหรับวันถัดไป และ retry เฉพาะเมื่อส่งล้มเหลว
+ * - ใช้ trigger ตรวจทุก 15 นาทีและทำงานจริงเฉพาะหน้าต่างส่งช่วงเช้าเมื่อยังไม่ส่งวันนี้ (ADR-0001)
+ *   ถ้าวันนี้มี Timed Task ช่วงเช้าจะดึง Effective Notify Time ขึ้นก่อนเวลางานตาม notify_lead_hours
+ *   โดยไม่เช้ากว่า notify_earliest_time และไม่ช้ากว่า notify_time
  * - อ่านค่าตั้งค่าและวันหยุดจากชีต "Settings" / "Holidays" ทุกครั้งที่รัน
- *   หน้า admin จะนัด trigger ใหม่อัตโนมัติ; ถ้าแก้ notify_time ในชีตโดยตรงให้กดเมนูติดตั้ง/อัปเดตเวลา
+ *   หน้า admin จะซิงค์ trigger อัตโนมัติ; ถ้าแก้ค่าในชีตโดยตรงให้กดเมนูติดตั้ง/อัปเดตเวลา
  * - ถ้าวันนั้นไม่มีงานเลย จะไม่ส่งข้อความเข้ากลุ่มใดๆ ทั้งสิ้น (เงียบ)
  *   แต่ยังบันทึกไว้ในชีต Logs ว่าเช็คแล้วและไม่มีงาน เพื่อยืนยันว่าระบบยังทำงานปกติ
  *   (ระบบลางาน: เงียบเฉพาะเมื่อไม่มีงาน "และ" ไม่มีผู้ลาที่อนุมัติแล้วคร่อมวันนั้น — ดู Leave.gs)
- * - ถ้าตั้งค่าที่จำเป็น (notify_time/notion_database_id/line_group_id) ไม่ครบ ก็จะ log ไว้วันละครั้ง
- *   เช่นกัน (ไม่ return เงียบแบบไม่มีร่องรอย) ยกเว้นตอนปิดใช้งานไว้ตั้งใจ (enabled=FALSE) ที่จะไม่ log อะไรเลย
+ * - ถ้าตั้งค่าที่จำเป็น (notify_time/notify_lead_hours/notify_earliest_time/notion_database_id/line_group_id)
+ *   ไม่ครบหรือไม่ถูกต้อง จะ log ไว้วันละครั้ง (ไม่ return เงียบแบบไม่มีร่องรอย) ยกเว้นตอนปิดใช้งาน (enabled=FALSE)
  * - รูปแบบข้อความเลือกได้จากชีต Settings คีย์ message_format: 'text' (ข้อความธรรมดา ค่าเริ่มต้น)
  *   หรือ 'flex' (การ์ด Flex Message) สลับได้ทุกเมื่อผ่านชีตโดยไม่ต้องแก้โค้ด
  * - การ์ด Flex: พื้นหลัง header เปลี่ยนสีตามวันในสัปดาห์ตามธรรมเนียมสีประจำวันของไทย (ดู DAY_THEMES)
@@ -54,13 +55,145 @@ const THAI_MONTH_NAMES = [
 // ---------- อ่านค่าตั้งค่า ----------
 
 const FAIL_LIMIT = 3; // ลองส่งไม่เกินกี่ครั้ง/วัน ก่อนหยุดลองและรอวันถัดไป (หรือกด "ทดสอบส่งตอนนี้" เองหลังแก้ปัญหา)
+const NOTIFY_LEAD_HOURS_DEFAULT = 2;
+const NOTIFY_LEAD_HOURS_MIN = 0;
+const NOTIFY_LEAD_HOURS_MAX = 12;
+const NOTIFY_EARLIEST_TIME_DEFAULT = '04:00';
+const NOTIFY_WINDOW_GRACE_MINUTES = 60;
+
+function isValidScheduleTime_(value) {
+  return /^([01]\d|2[0-3]):[0-5]\d$/.test(normalizeScheduleTime_(value));
+}
+
+function timeToMinutes_(hhmm) {
+  const parts = String(hhmm).split(':');
+  return Number(parts[0]) * 60 + Number(parts[1]);
+}
+
+function minutesToTime_(minutes) {
+  const hh = Math.floor(minutes / 60);
+  const mm = minutes % 60;
+  return String(hh).padStart(2, '0') + ':' + String(mm).padStart(2, '0');
+}
+
+function parseNotifyLeadHours_(value) {
+  if (value === undefined) return NOTIFY_LEAD_HOURS_DEFAULT;
+  const text = String(value === null ? '' : value).trim();
+  if (text === '') return 0;
+  if (!/^\d+$/.test(text)) return null;
+  const hours = Number(text);
+  return hours >= NOTIFY_LEAD_HOURS_MIN && hours <= NOTIFY_LEAD_HOURS_MAX ? hours : null;
+}
+
+function defaultEarliestNotifyTime_(defaultNotifyTime) {
+  const normalized = normalizeScheduleTime_(defaultNotifyTime);
+  if (isValidScheduleTime_(normalized) &&
+      timeToMinutes_(normalized) < timeToMinutes_(NOTIFY_EARLIEST_TIME_DEFAULT)) {
+    return normalized;
+  }
+  return NOTIFY_EARLIEST_TIME_DEFAULT;
+}
+
+function resolveNotifyTimingConfig_(settings) {
+  const s = settings || {};
+  const defaultTime = normalizeScheduleTime_(s.notify_time);
+  const leadHours = parseNotifyLeadHours_(s.notify_lead_hours);
+  if (!isValidScheduleTime_(defaultTime) || leadHours === null) return null;
+
+  let earliestTime = defaultTime;
+  if (leadHours > 0) {
+    const rawEarliest = s.notify_earliest_time === undefined
+      ? defaultEarliestNotifyTime_(defaultTime)
+      : s.notify_earliest_time;
+    earliestTime = normalizeScheduleTime_(rawEarliest);
+    if (!isValidScheduleTime_(earliestTime)) return null;
+    if (timeToMinutes_(earliestTime) > timeToMinutes_(defaultTime)) return null;
+  }
+
+  return {
+    defaultTime: defaultTime,
+    leadHours: leadHours,
+    earliestTime: earliestTime,
+  };
+}
 
 function notificationConfigurationReady_(settings) {
   const s = settings || {};
+  if (!resolveNotifyTimingConfig_(s)) return false;
   const notionId = String(s.notion_database_id || '').trim().replace(/-/g, '');
-  return /^([01]\d|2[0-3]):[0-5]\d$/.test(normalizeScheduleTime_(s.notify_time)) &&
-    /^[0-9a-f]{32}$/i.test(notionId) &&
+  return /^[0-9a-f]{32}$/i.test(notionId) &&
     /^C[0-9a-f]{32}$/i.test(String(s.line_group_id || '').trim());
+}
+
+function morningSendWindow_(now, settings) {
+  const timing = resolveNotifyTimingConfig_(settings);
+  const fallbackDefault = !timing ? normalizeScheduleTime_(settings && settings.notify_time) : '';
+  if (!timing && !isValidScheduleTime_(fallbackDefault)) return null;
+
+  const todayStr = Utilities.formatDate(now || new Date(), 'Asia/Bangkok', 'yyyy-MM-dd');
+  const startTime = timing ? timing.earliestTime : fallbackDefault;
+  const defaultTime = timing ? timing.defaultTime : fallbackDefault;
+  const startDate = new Date(todayStr + 'T' + startTime + ':00+07:00');
+  const defaultDate = new Date(todayStr + 'T' + defaultTime + ':00+07:00');
+  const endDate = new Date(defaultDate.getTime() + NOTIFY_WINDOW_GRACE_MINUTES * 60 * 1000);
+  return {
+    startTime: startTime,
+    endTime: Utilities.formatDate(endDate, 'Asia/Bangkok', 'HH:mm'),
+    startDate: startDate,
+    endDate: endDate,
+  };
+}
+
+function isWithinMorningSendWindow_(now, settings) {
+  const ref = now || new Date();
+  const win = morningSendWindow_(ref, settings);
+  if (!win) return false;
+  const ms = ref.getTime();
+  return ms >= win.startDate.getTime() && ms <= win.endDate.getTime();
+}
+
+/** คำนวณ Effective Notify Time ของวันนั้นในเวลาไทย 24 ชม. (pure) */
+function resolveEffectiveNotifyTime_(now, items, settings) {
+  const timing = resolveNotifyTimingConfig_(settings);
+  if (!timing) throw new Error('ตั้งค่าเวลาส่งข้อความไม่ถูกต้อง');
+
+  const ref = now || new Date();
+  const todayStr = Utilities.formatDate(ref, 'Asia/Bangkok', 'yyyy-MM-dd');
+  const defaultMinutes = timeToMinutes_(timing.defaultTime);
+  const earliestMinutes = timeToMinutes_(timing.earliestTime);
+
+  let earliestTask = null;
+  if (timing.leadHours > 0) {
+    (items || []).forEach(item => {
+      if (!item || item.isBirthday || !item.isDatetime || !item.start) return;
+      if (!NOTION_SEND_STATUSES.includes(String(item.status || '').trim())) return;
+      const dt = notionDateTimeInBangkok_(item.start);
+      if (!dt || dt.dateStr !== todayStr || !isValidScheduleTime_(dt.timeStr)) return;
+      if (dt.timeStr === '00:00') return;
+      const startMinutes = timeToMinutes_(dt.timeStr);
+      if (!earliestTask || startMinutes < earliestTask.startMinutes) {
+        earliestTask = {
+          title: item.title || '(ไม่มีชื่องาน)',
+          startTime: dt.timeStr,
+          startMinutes: startMinutes,
+        };
+      }
+    });
+  }
+
+  let effectiveMinutes = defaultMinutes;
+  if (earliestTask) {
+    const targetMinutes = earliestTask.startMinutes - timing.leadHours * 60;
+    effectiveMinutes = Math.min(defaultMinutes, Math.max(earliestMinutes, targetMinutes));
+  }
+
+  const effectiveTime = minutesToTime_(effectiveMinutes);
+  return {
+    effectiveTime: effectiveTime,
+    effectiveDate: new Date(todayStr + 'T' + effectiveTime + ':00+07:00'),
+    shifted: effectiveMinutes < defaultMinutes,
+    earliestTask: earliestTask ? { title: earliestTask.title, startTime: earliestTask.startTime } : null,
+  };
 }
 
 /** การรันเช้าของวันหยุดจะเงียบ (ไม่ส่งเข้ากลุ่ม) เมื่อไม่มีอะไรเลย: ไม่มีงาน/วันเกิดของวันนั้นเอง
@@ -93,42 +226,43 @@ function thaiDateLabel_(date) {
     THAI_MONTH_NAMES[parts[1] - 1] + ' ' + (parts[0] + 543);
 }
 
-// ---------- ฟังก์ชันหลัก: ทำงานเมื่อถึงเวลาที่ one-time trigger นัดไว้ ----------
+// ---------- ฟังก์ชันหลัก: ทำงานทุก 15 นาที (ทำงานจริงเฉพาะหน้าต่างส่งช่วงเช้าเมื่อยังไม่ส่งวันนี้) ----------
 
 function checkAndSendNotification() {
-  const lock = LockService.getScriptLock();
-  if (!lock.tryLock(5000)) {
-    scheduleRetryNotification_(new Date());
-    return;
-  }
+  const now = new Date();
+  const todayStr = Utilities.formatDate(now, 'Asia/Bangkok', 'yyyy-MM-dd');
+  const props = PropertiesService.getScriptProperties();
 
-  let shouldRetryToday = false;
+  // ทำไปแล้ววันนี้หรือยัง (ไม่ว่าผลจะเป็นส่งข้อความหรือข้ามแบบเงียบๆ ก็ตาม)
+  // ออกทันทีตั้งแต่ก่อนขอ lock และไม่แตะ Notion เลย
+  if (props.getProperty('LAST_CHECKED_DATE') === todayStr) return;
+
+  const settings = getSettings_();
+  if (String(settings.enabled || '').toUpperCase() !== 'TRUE') return; // ปิดใช้งานไว้ตั้งใจ ไม่ต้อง log
+
+  // นอกหน้าต่างส่งช่วงเช้า [windowStart, Default Notify Time + 60 นาที] → ออกทันทีโดยไม่เรียก Notion และไม่เขียน log
+  // (ถ้าค่าเวลาอื่นผิดแต่ notify_time ถูกต้อง ยังรอถึงหน้าต่างของ notify_time ก่อนจึง log เผื่อผู้ดูแลแก้ทันก่อนเช้า)
+  if (morningSendWindow_(now, settings) && !isWithinMorningSendWindow_(now, settings)) return;
+
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(5000)) return;
 
   try {
-    const settings = getSettings_();
-    if (String(settings.enabled).toUpperCase() !== 'TRUE') return; // ปิดใช้งานไว้ตั้งใจ ไม่ต้อง log
-
-    const now = new Date();
-    const todayStr = Utilities.formatDate(now, 'Asia/Bangkok', 'yyyy-MM-dd');
-    const props = PropertiesService.getScriptProperties();
+    if (props.getProperty('LAST_CHECKED_DATE') === todayStr) return;
 
     cleanupOldFailCounts_(props, todayStr);
 
     if (!notificationConfigurationReady_(settings)) {
-      // ตั้งค่าไม่ครบ — log วันละครั้ง ให้เห็นใน Logs/หน้าเว็บว่าทำไมระบบไม่ส่ง
-      // return เงียบแบบไม่มีร่องรอยเลยถ้าลืมกรอกอะไรสักฟิลด์
-      if (props.getProperty('LAST_CHECKED_DATE') !== todayStr) {
-        logResult_(now, 'skip', 'ตั้งค่าไม่ครบหรือรูปแบบไม่ถูกต้อง (notify_time/notion_database_id/line_group_id) — เปิดชีต Settings หรือหน้าเว็บตั้งค่าเพื่อตรวจสอบ');
-        props.setProperty('LAST_CHECKED_DATE', todayStr);
-      }
+      // ตั้งค่าไม่ครบหรือเวลาไม่ถูกต้อง — log วันละครั้ง ให้เห็นใน Logs/หน้าเว็บว่าทำไมระบบไม่ส่ง
+      logResult_(now, 'skip', 'ตั้งค่าไม่ครบหรือรูปแบบไม่ถูกต้อง (notify_time/notify_lead_hours/notify_earliest_time/notion_database_id/line_group_id) — เปิดชีต Settings หรือหน้าเว็บตั้งค่าเพื่อตรวจสอบ');
+      props.setProperty('LAST_CHECKED_DATE', todayStr);
       return;
     }
 
-    // ทำไปแล้ววันนี้หรือยัง (ไม่ว่าผลจะเป็นส่งข้อความหรือข้ามแบบเงียบๆ ก็ตาม)
-    // กัน trigger ซ้ำหรือการเรียกซ้ำโดยไม่ตั้งใจไม่ให้ยิงข้อความซ้ำในวันเดียวกัน
-    if (props.getProperty('LAST_CHECKED_DATE') === todayStr) return;
-
     const items = getNotionItemsForDay_(now, settings.notion_database_id);
+    const schedule = resolveEffectiveNotifyTime_(now, items, settings);
+    if (now.getTime() < schedule.effectiveDate.getTime()) return;
+
     // ส่วนผู้ลาวันนี้ — ถ้ายังไม่ได้ตั้งค่าระบบลา จะคืน [] พร้อม log เอง ไม่กระทบการส่งเช้าหลัก
     const leaves = getApprovedLeavesForDay_(now, settings.leave_database_id);
     // ส่วนล่วงหน้า (พรุ่งนี้ หรือ N วันถัดไปตาม advance_notice_days)
@@ -165,34 +299,29 @@ function checkAndSendNotification() {
 
     props.setProperty('LAST_CHECKED_DATE', todayStr);
     if (monthly) props.setProperty('last_monthly_leave_summary', monthly.currentMonth);
-    logResult_(now, 'success', messagePreview_(messageObj).substring(0, 300));
+    const preview = messagePreview_(messageObj).substring(0, 300);
+    const logDetail = schedule.shifted && schedule.earliestTask
+      ? '[ส่งเร็ว ' + schedule.effectiveTime + ' น. ก่อนงาน ' + schedule.earliestTask.startTime + ' ' + schedule.earliestTask.title + '] ' + preview
+      : preview;
+    logResult_(now, 'success', logDetail);
   } catch (err) {
-    // นับจำนวนครั้งที่ล้มเหลวของวันนี้ (คีย์แยกตามวันที่ ลบของเก่าทิ้งทุกรอบผ่าน cleanupOldFailCounts_ ด้านบน)
-    const props = PropertiesService.getScriptProperties();
-    const todayStr = Utilities.formatDate(new Date(), 'Asia/Bangkok', 'yyyy-MM-dd');
+    // นับจำนวนครั้งที่ล้มเหลวของวันนี้ — รอบ 15 นาทีถัดไปจะลองใหม่ให้อัตโนมัติจนครบ FAIL_LIMIT
     const failKey = 'FAIL_COUNT_' + todayStr;
     const failCount = Number(props.getProperty(failKey) || '0') + 1;
     props.setProperty(failKey, String(failCount));
-    shouldRetryToday = failCount < FAIL_LIMIT;
 
     if (failCount >= FAIL_LIMIT) {
       // ลองครบจำนวนที่กำหนดแล้วยังไม่สำเร็จ เลิกลองสำหรับวันนี้
       // แก้ปัญหาแล้วอยากส่งวันนี้เลย ใช้เมนู "ทดสอบส่งตอนนี้" ได้ตามปกติ
       props.setProperty('LAST_CHECKED_DATE', todayStr);
-      logResult_(new Date(), 'error', `ลองครบ ${failCount} ครั้งแล้วไม่สำเร็จ หยุดลองสำหรับวันนี้: ` + String(err));
+      logResult_(now, 'error', `ลองครบ ${failCount} ครั้งแล้วไม่สำเร็จ หยุดลองสำหรับวันนี้: ` + String(err));
     } else {
-      logResult_(new Date(), 'error', `ลองครั้งที่ ${failCount}/${FAIL_LIMIT}: ` + String(err));
+      logResult_(now, 'error', `ลองครั้งที่ ${failCount}/${FAIL_LIMIT}: ` + String(err));
     }
 
     throw err; // ให้ Apps Script ส่งอีเมลแจ้งเจ้าของสคริปต์อัตโนมัติตามค่าเริ่มต้นของ installable trigger
   } finally {
     lock.releaseLock();
-    try {
-      if (shouldRetryToday) scheduleRetryNotification_(new Date());
-      else syncNotificationTrigger_(new Date());
-    } catch (scheduleErr) {
-      console.error('ตั้ง trigger ครั้งถัดไปไม่สำเร็จ: ' + (scheduleErr.stack || scheduleErr));
-    }
   }
 }
 
@@ -599,11 +728,14 @@ function logResult_(date, status, detail) {
   sheet.appendRow([new Date(), Utilities.formatDate(date, 'Asia/Bangkok', 'yyyy-MM-dd'), status, safeDetail]);
 }
 
-// ---------- นัดหมาย one-time trigger ----------
+// ---------- จัดการ trigger ตรวจส่งข้อความทุก 15 นาที (ADR-0001) ----------
 
 const NOTIFICATION_TRIGGER_HANDLER = 'checkAndSendNotification';
+const NOTIFICATION_POLL_INTERVAL_MINUTES = 15;
+const NOTIFICATION_TRIGGER_MODE_PROP = 'NOTIFICATION_TRIGGER_MODE';
+const NOTIFICATION_TRIGGER_ID_PROP = 'NOTIFICATION_TRIGGER_ID';
+const NOTIFICATION_TRIGGER_MODE_POLLING = 'polling-15m';
 const LOG_CLEANUP_TRIGGER_HANDLER = 'cleanupLogsDaily';
-const RETRY_DELAY_MS = 5 * 60 * 1000;
 
 function cleanupLogsDaily() {
   const lock = LockService.getScriptLock();
@@ -654,25 +786,43 @@ function nextScheduledDate_(now, notifyTime) {
   return nextRun;
 }
 
-function replaceNotificationTrigger_(runAt) {
-  removeNotificationTriggers_();
+function notificationTriggers_() {
+  return ScriptApp.getProjectTriggers()
+    .filter(t => t.getHandlerFunction() === NOTIFICATION_TRIGGER_HANDLER);
+}
 
-  ScriptApp.newTrigger(NOTIFICATION_TRIGGER_HANDLER)
-    .timeBased()
-    .at(runAt)
-    .create();
-  return runAt;
+function hasActivePollingNotificationTrigger_() {
+  const triggers = notificationTriggers_();
+  if (triggers.length !== 1) return false;
+  const props = PropertiesService.getScriptProperties();
+  if (props.getProperty(NOTIFICATION_TRIGGER_MODE_PROP) !== NOTIFICATION_TRIGGER_MODE_POLLING) return false;
+  const expectedId = props.getProperty(NOTIFICATION_TRIGGER_ID_PROP);
+  if (expectedId && typeof triggers[0].getUniqueId === 'function' &&
+      String(triggers[0].getUniqueId()) !== expectedId) {
+    return false;
+  }
+  return true;
 }
 
 function removeNotificationTriggers_() {
-  ScriptApp.getProjectTriggers()
-    .filter(t => t.getHandlerFunction() === NOTIFICATION_TRIGGER_HANDLER)
-    .forEach(t => ScriptApp.deleteTrigger(t));
+  notificationTriggers_().forEach(t => ScriptApp.deleteTrigger(t));
+  const props = PropertiesService.getScriptProperties();
+  props.deleteProperty(NOTIFICATION_TRIGGER_MODE_PROP);
+  props.deleteProperty(NOTIFICATION_TRIGGER_ID_PROP);
 }
 
-function scheduleNextNotification_(now) {
-  const settings = getSettings_();
-  return replaceNotificationTrigger_(nextScheduledDate_(now || new Date(), settings.notify_time));
+function installNotificationPollingTrigger_() {
+  removeNotificationTriggers_();
+  const trigger = ScriptApp.newTrigger(NOTIFICATION_TRIGGER_HANDLER)
+    .timeBased()
+    .everyMinutes(NOTIFICATION_POLL_INTERVAL_MINUTES)
+    .create();
+  const props = PropertiesService.getScriptProperties();
+  props.setProperty(NOTIFICATION_TRIGGER_MODE_PROP, NOTIFICATION_TRIGGER_MODE_POLLING);
+  if (trigger && typeof trigger.getUniqueId === 'function') {
+    props.setProperty(NOTIFICATION_TRIGGER_ID_PROP, String(trigger.getUniqueId()));
+  }
+  return trigger;
 }
 
 function syncNotificationTrigger_(now) {
@@ -682,31 +832,38 @@ function syncNotificationTrigger_(now) {
     return null;
   }
   if (!notificationConfigurationReady_(settings)) {
-    throw new Error('ตั้งค่า notify_time, notion_database_id หรือ line_group_id ไม่ครบ/รูปแบบไม่ถูกต้อง');
+    throw new Error('ตั้งค่า notify_time, notify_lead_hours, notify_earliest_time, notion_database_id หรือ line_group_id ไม่ครบ/รูปแบบไม่ถูกต้อง');
   }
-  return replaceNotificationTrigger_(nextScheduledDate_(now || new Date(), settings.notify_time));
+  installNotificationPollingTrigger_();
+  return nextScheduledDate_(now || new Date(), settings.notify_time);
 }
 
-function scheduleRetryNotification_(now) {
-  const retryAt = new Date((now || new Date()).getTime() + RETRY_DELAY_MS);
-  return replaceNotificationTrigger_(retryAt);
-}
-
-// รันเมื่อตั้งระบบครั้งแรกและทุกครั้งที่แก้ notify_time
+// รันเมื่อตั้งระบบครั้งแรกหรืออัปเดต trigger จากรุ่นเดิม
 
 function installTrigger() {
   try {
     ensureLogCleanupTrigger_();
     ensurePendingLeaveReminderTrigger_();
-    const nextRun = syncNotificationTrigger_(new Date());
-    if (!nextRun) {
+    const now = new Date();
+    const enabled = !!syncNotificationTrigger_(now);
+    if (!enabled) {
       SpreadsheetApp.getUi().alert('ระบบแจ้งเตือนปิดอยู่ จึงลบ trigger ส่งข้อความเดิมแล้ว\n\nติดตั้ง trigger บำรุงรักษารายวันและตรวจใบลาค้างทุกชั่วโมงแล้ว');
       return;
     }
-    const nextLabel = thaiDateLabel_(nextRun) + ' เวลา ' +
-      Utilities.formatDate(nextRun, 'Asia/Bangkok', 'HH:mm');
-    SpreadsheetApp.getUi().alert('ตั้งเวลาส่งอัตโนมัติแล้ว\n\nครั้งถัดไป: ' + nextLabel +
-      '\nติดตั้ง trigger บำรุงรักษารายวันและตรวจใบลาค้างทุกชั่วโมงแล้ว');
+    const settings = getSettings_();
+    const timing = resolveNotifyTimingConfig_(settings);
+    const win = morningSendWindow_(now, settings);
+    const shiftDetail = timing.leadHours > 0
+      ? ' · ดึงเวลาขึ้นก่อนงานที่มีเวลา ' + timing.leadHours + ' ชม. (เช้าสุด ' + timing.earliestTime + ' น.)'
+      : ' (ปิดการดึงเวลาขึ้นอัตโนมัติ)';
+    const dynamicSummary =
+      'หน้าต่างตรวจช่วงเช้า: ' + win.startTime + '–' + win.endTime + ' น. (เวลาไทย 24 ชม.)\n' +
+      'เวลาส่งปกติ: ' + timing.defaultTime + ' น.' + shiftDetail;
+    SpreadsheetApp.getUi().alert(
+      'ติดตั้ง trigger ตรวจส่งข้อความอัตโนมัติทุก 15 นาทีแล้ว\n\n' +
+      dynamicSummary +
+      '\nติดตั้ง trigger บำรุงรักษารายวันและตรวจใบลาค้างทุกชั่วโมงแล้ว'
+    );
   } catch (err) {
     SpreadsheetApp.getUi().alert('ติดตั้ง trigger ไม่สำเร็จ: ' + err);
   }
@@ -716,8 +873,7 @@ function notificationRuntimeHealth_() {
   const settings = getSettings_();
   const enabled = String(settings.enabled || '').toUpperCase() === 'TRUE';
   const configReady = notificationConfigurationReady_(settings);
-  const triggerInstalled = ScriptApp.getProjectTriggers().some(
-    trigger => trigger.getHandlerFunction() === NOTIFICATION_TRIGGER_HANDLER);
+  const triggerInstalled = hasActivePollingNotificationTrigger_();
   return {
     enabled: enabled,
     configReady: configReady,

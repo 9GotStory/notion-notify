@@ -190,13 +190,27 @@ function plainText_(richTextArray) {
   return (richTextArray || []).map(t => t.plain_text).join('').trim();
 }
 
-function formatNotionTime_(value) {
-  if (!value) return '';
-  const text = String(value);
+function notionDateTimeInBangkok_(value) {
+  if (!value) return null;
+  const text = String(value).trim();
   const hasExplicitOffset = /[+-]\d{2}:\d{2}$|Z$/.test(text);
   if (hasExplicitOffset) {
-    return Utilities.formatDate(new Date(text), 'Asia/Bangkok', 'HH:mm');
+    const parsed = new Date(text);
+    if (Number.isNaN(parsed.getTime())) return null;
+    return {
+      dateStr: Utilities.formatDate(parsed, 'Asia/Bangkok', 'yyyy-MM-dd'),
+      timeStr: Utilities.formatDate(parsed, 'Asia/Bangkok', 'HH:mm'),
+    };
   }
-  const match = text.match(/T(\d{2}):(\d{2})/);
-  return match ? match[1] + ':' + match[2] : '';
+  const match = text.match(/^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2})/);
+  if (!match) return null;
+  return {
+    dateStr: match[1],
+    timeStr: match[2] + ':' + match[3],
+  };
+}
+
+function formatNotionTime_(value) {
+  const dt = notionDateTimeInBangkok_(value);
+  return dt ? dt.timeStr : '';
 }

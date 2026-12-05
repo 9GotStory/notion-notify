@@ -18,10 +18,16 @@ function getSettings_() {
   data.forEach(([key, value]) => {
     const normalizedKey = String(key).trim();
     if (!normalizedKey) return;
-    settings[normalizedKey] = normalizedKey === 'notify_time'
+    settings[normalizedKey] = (normalizedKey === 'notify_time' || normalizedKey === 'notify_earliest_time')
       ? normalizeScheduleTime_(value)
       : String(value).trim();
   });
+  if (!Object.prototype.hasOwnProperty.call(settings, 'notify_lead_hours')) {
+    settings.notify_lead_hours = String(NOTIFY_LEAD_HOURS_DEFAULT);
+  }
+  if (!Object.prototype.hasOwnProperty.call(settings, 'notify_earliest_time')) {
+    settings.notify_earliest_time = defaultEarliestNotifyTime_(settings.notify_time);
+  }
   return settings;
 }
 
@@ -123,7 +129,9 @@ function setupSheet() {
   const addedKeys = [];
   [
     ['enabled', 'TRUE', 'เปิด/ปิดระบบแจ้งเตือน (TRUE หรือ FALSE)'],
-    ['notify_time', '08:30', 'เวลาส่งข้อความเช้า (HH:mm) — แก้แล้วต้องกดเมนู "ติดตั้ง/อัปเดตเวลาส่งอัตโนมัติ" ทุกครั้ง'],
+    ['notify_time', '08:30', 'เวลาส่งข้อความเช้าปกติ (เวลาไทย 24 ชม. HH:mm) — เพดานล่าสุดของวันเมื่อไม่มีงานเช้ามาดึงเวลาขึ้น'],
+    ['notify_lead_hours', String(NOTIFY_LEAD_HOURS_DEFAULT), 'ดึงเวลาส่งข้อความเช้าขึ้นก่อนงานแรกที่มีเวลาระบุกี่ชั่วโมง (จำนวนเต็ม 0-12; 0 หรือเว้นว่าง = ปิดการเลื่อนเวลา)'],
+    ['notify_earliest_time', NOTIFY_EARLIEST_TIME_DEFAULT, 'เวลาส่งเช้าสุดที่ยอมให้ดึงเวลาขึ้นได้ในวันเดียวกัน (เวลาไทย 24 ชม. HH:mm, ต้องไม่เกิน notify_time)'],
     ['notion_database_id', 'your_notion_database_id', 'Database ID ของ "ปฏิทินการปฏิบัติงาน" ใน Notion'],
     ['line_group_id', '', 'Group ID ที่ผู้ดูแลยืนยันแล้ว — จับคู่ด้วยรหัสใช้ครั้งเดียวจากเมนู ห้ามรับทุกข้อความใน webhook'],
     ['message_format', 'text', 'รูปแบบข้อความเช้า: text หรือ flex'],
@@ -419,6 +427,9 @@ function collectSystemHealth_() {
   if (!String(settings.line_group_id || '').trim()) {
     findings.push(['warn', 'ยังไม่มี line_group_id — ใช้เมนู "สร้างรหัสจับคู่กลุ่ม LINE" แล้วส่งข้อความจับคู่ในกลุ่มเป้าหมาย']);
   }
+  if (!resolveNotifyTimingConfig_(settings)) {
+    findings.push(['warn', 'ตั้งค่าเวลาส่งข้อความไม่ถูกต้อง (notify_time / notify_lead_hours / notify_earliest_time) — ตรวจสอบเวลาไทย 24 ชม. (HH:mm), Lead Time 0-12 และ notify_earliest_time <= notify_time']);
+  }
   const policyFinding = leavePolicyReviewFinding_(settings.leave_policy_reviewed_at, bangkokTodayStr_());
   if (policyFinding) findings.push(['warn', policyFinding]);
 
@@ -487,13 +498,15 @@ function collectSystemHealth_() {
     findings.push(['info', 'ผู้อนุมัติที่ยังไม่มีชื่อนี้ในชีต Staff (ยังไม่ลงทะเบียน หรือสะกดไม่ตรงกัน): ' + unknownApprovers.join(', ')]);
   }
 
-  // Trigger เวลาส่งเช้า
-  const hasTrigger = ScriptApp.getProjectTriggers().some(
-    t => t.getHandlerFunction() === 'checkAndSendNotification');
+  // Trigger เวลาส่งเช้า (ตรวจทุก 15 นาทีในหน้าต่างส่งช่วงเช้า)
+  const notifyTriggers = notificationTriggers_();
+  const hasPollingTrigger = hasActivePollingNotificationTrigger_();
   const notificationEnabled = String(settings.enabled || '').toUpperCase() === 'TRUE';
-  if (notificationEnabled && !hasTrigger) {
+  if (notificationEnabled && !notifyTriggers.length) {
     findings.push(['warn', 'ยังไม่ตั้งเวลาส่งอัตโนมัติ — กดเมนู "ติดตั้ง/อัปเดตเวลาส่งอัตโนมัติ"']);
-  } else if (!notificationEnabled && hasTrigger) {
+  } else if (notificationEnabled && !hasPollingTrigger) {
+    findings.push(['warn', 'พบ trigger แจ้งเตือนรูปแบบเดิมหรือซ้ำซ้อน — กดเมนู "ติดตั้ง/อัปเดตเวลาส่งอัตโนมัติ" เพื่อเปลี่ยนเป็นรอบตรวจทุก 15 นาที']);
+  } else if (!notificationEnabled && notifyTriggers.length) {
     findings.push(['info', 'การแจ้งเตือนปิดอยู่แต่ยังมี trigger เดิม — กดเมนูติดตั้ง/อัปเดตหนึ่งครั้งเพื่อลบ trigger']);
   }
 
