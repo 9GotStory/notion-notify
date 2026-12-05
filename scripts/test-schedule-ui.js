@@ -50,6 +50,10 @@ class FakeElement {
     this.title = '';
     this.textContent = '';
     this.innerHTML = '';
+    this.value = '';
+    this.scrollWidth = 0;
+    this.clientWidth = 0;
+    this.parentElement = null;
   }
 
   addEventListener(type, listener) {
@@ -152,6 +156,7 @@ async function run() {
   );
 
   const elements = new Map();
+  const documentListeners = {};
 
   const document = {
     getElementById(id) {
@@ -169,7 +174,13 @@ async function run() {
       return new FakeElement(tag);
     },
 
-    addEventListener() {},
+    addEventListener(type, listener) {
+      (documentListeners[type] = documentListeners[type] || []).push(listener);
+    },
+
+    dispatchEvent(type, event) {
+      (documentListeners[type] || []).forEach(listener => listener(event));
+    },
 
     querySelectorAll() {
       return [];
@@ -278,12 +289,15 @@ async function run() {
     ui.state.full = false;
     ui.state.viewer = '';
     ui.state.mine = false;
+    ui.state.category = 'all';
+    ui.state.query = '';
     ui.state.enriching = false;
     ui.state.showPastDays = false;
     ui.state.miniCalOpen = false;
     ui.state.selectedDate = '';
     ui.state.expandedCards.clear();
     ui.state.currentData = null;
+    document.getElementById('searchInput').value = '';
   }
 
   function createFixedDateClass(RealDate, isoTimestamp) {
@@ -304,6 +318,16 @@ async function run() {
       dataset: { selectDate: date },
       closest(selector) {
         return selector === '[data-select-date]' ? btn : null;
+      },
+    };
+    return btn;
+  }
+
+  function makeFakeFilterChip(category) {
+    const btn = {
+      dataset: { filterChip: category },
+      closest(selector) {
+        return selector === '[data-filter-chip]' ? btn : null;
       },
     };
     return btn;
@@ -3017,13 +3041,13 @@ async function run() {
         selectFailures.push('tapping the already-selected date must toggle off single-day filter');
       }
 
-      // 5. Filtering with btnMine while a date with no viewer tasks is selected keeps reset control visible
+      // 5. Filtering with "งานของฉัน" chip while a date with no viewer tasks is selected keeps reset control visible
       miniCal.listeners.click({ target: makeFakeDateBtn('2026-12-20') });
-      document.getElementById('btnMine').listeners.click();
+      document.getElementById('filterChips').listeners.click({ target: makeFakeFilterChip('mine') });
       if (!viewList.innerHTML.includes('data-clear-selected-date="true"') || !viewList.innerHTML.includes('ไม่มี')) {
         selectFailures.push('empty single-day filtered view must show an empty message and keep the "view whole month" reset control');
       }
-      document.getElementById('btnMine').listeners.click();
+      document.getElementById('filterChips').listeners.click({ target: makeFakeFilterChip('all') });
 
       // 6. Switching months clears selectedDate
       await ui.loadMonth('2027-01');
@@ -3198,6 +3222,879 @@ async function run() {
       todayFailures.length === 0,
       'SCHED-UI-18C contextual Today shortcut failed: ' +
         todayFailures.join('; ')
+    );
+  }
+
+  // --------------------------------------------------------
+  // SCHED-UI-19A:
+  //
+  // Category filter chips render in Staff View (ทั้งหมด, เฉพาะงาน,
+  // เฉพาะผู้ลา, งานของฉัน) with live monthly counts, hide
+  // staff-only chips (เฉพาะผู้ลา, งานของฉัน) in Public View,
+  // filter without extra API calls, and preserve งานของฉัน
+  // matching semantics (viewer's tasks, "ทุกคน" tasks, and
+  // viewer's own Approved Leaves).
+  // --------------------------------------------------------
+  {
+    const chipFailures = [];
+    const sampleMonth = '2027-06';
+    const originalIsLoggedIn = context.liff.isLoggedIn;
+    const originalGetAccessToken = context.liff.getAccessToken;
+
+    try {
+      // Case 1: Staff View -> all 4 chips visible with live monthly counts
+      resetScheduleState();
+      ui.state.liffReady = true;
+      context.liff.isLoggedIn = () => true;
+      context.liff.getAccessToken = () => 'staff-chip-token';
+
+      let fetchCount = 0;
+      fetchImpl = async () => {
+        fetchCount += 1;
+        return okScheduleResponse(sampleMonth, {
+          full: true,
+          viewer: 'สมหญิง',
+          viewMonths: { back: -12, fwd: 12 },
+          items: [
+            { date: '2027-06-05', time: '09:00', title: 'ประชุมของฉัน', assignees: 'สมหญิง, สมชาย' },
+            { date: '2027-06-08', time: '10:00', title: 'กิจกรรมรวมสำนักงาน', assignees: 'ทุกคน' },
+            { date: '2027-06-12', time: '14:00', title: 'ตรวจงานสมชาย', assignees: 'สมชาย' },
+            { date: '2027-06-15', time: 'ทั้งวัน', title: '🎂 วันเกิด สมชาย', isBirthday: true },
+          ],
+          leaves: [
+            { date: '2027-06-05', name: 'สมหญิง', type: 'ลากิจ', range: '', period: 'ครึ่งวันเช้า' },
+            { date: '2027-06-12', name: 'สมชาย', type: 'ลาพักผ่อน', range: '', period: '' },
+          ],
+        });
+      };
+
+      await ui.loadMonth(sampleMonth);
+
+      const filterChips = document.getElementById('filterChips');
+      const viewList = document.getElementById('viewList');
+      const chipHtml = filterChips.innerHTML;
+
+      // Verify all 4 chips exist in Staff View with expected monthly counts:
+      // all = 3 tasks + 2 leaves + 1 birthday = 6; tasks = 3; leaves = 2; mine = 2 tasks (สมหญิง + ทุกคน) + 1 leave (สมหญิง) = 3
+      const expectedChips = [
+        { key: 'all', label: 'ทั้งหมด', count: '6', pressed: 'true' },
+        { key: 'tasks', label: 'เฉพาะงาน', count: '3', pressed: 'false' },
+        { key: 'leaves', label: 'เฉพาะผู้ลา', count: '2', pressed: 'false' },
+        { key: 'mine', label: 'งานของฉัน', count: '3', pressed: 'false' },
+      ];
+      expectedChips.forEach(spec => {
+        const match = chipHtml.match(new RegExp('<button[^>]*data-filter-chip="' + spec.key + '"[^>]*>[\\s\\S]*?<\\/button>'));
+        if (!match) {
+          chipFailures.push('Staff View missing chip data-filter-chip="' + spec.key + '"');
+        } else {
+          if (!match[0].includes(spec.label)) {
+            chipFailures.push('chip ' + spec.key + ' missing Thai label "' + spec.label + '"');
+          }
+          if (!match[0].includes('>' + spec.count + '<')) {
+            chipFailures.push('chip ' + spec.key + ' expected live monthly count ' + spec.count + '; got=' + match[0]);
+          }
+          if (!match[0].includes('aria-pressed="' + spec.pressed + '"')) {
+            chipFailures.push('chip ' + spec.key + ' expected aria-pressed="' + spec.pressed + '"');
+          }
+          if (!match[0].includes('min-h-11')) {
+            chipFailures.push('chip ' + spec.key + ' must meet 44px touch target (min-h-11)');
+          }
+        }
+      });
+
+      if (typeof filterChips.listeners.click !== 'function') {
+        chipFailures.push('filterChips must attach a click listener');
+      } else {
+        const fetchesAfterLoad = fetchCount;
+
+        // Click เฉพาะงาน -> shows only Scheduled Tasks (no leaves, no birthdays)
+        filterChips.listeners.click({ target: makeFakeFilterChip('tasks') });
+        if (fetchCount !== fetchesAfterLoad) {
+          chipFailures.push('clicking category chip must filter from cached data without API requests');
+        }
+        let listHtml = viewList.innerHTML;
+        if (!listHtml.includes('ประชุมของฉัน') || !listHtml.includes('ตรวจงานสมชาย')) {
+          chipFailures.push('tasks chip must keep Scheduled Tasks visible');
+        }
+        if (listHtml.includes('data-entry-type="leaves-group"') || listHtml.includes('data-entry-type="birthday"')) {
+          chipFailures.push('tasks chip must exclude Approved Leaves and staff birthdays');
+        }
+
+        // Click เฉพาะผู้ลา -> shows only Approved Leaves
+        filterChips.listeners.click({ target: makeFakeFilterChip('leaves') });
+        listHtml = viewList.innerHTML;
+        if (!listHtml.includes('data-entry-type="leaves-group"') || !listHtml.includes('ลากิจ') || !listHtml.includes('ลาพักผ่อน')) {
+          chipFailures.push('leaves chip must show Approved Leaves');
+        }
+        if (listHtml.includes('data-entry-type="task"') || listHtml.includes('data-entry-type="birthday"')) {
+          chipFailures.push('leaves chip must exclude Scheduled Tasks and staff birthdays');
+        }
+
+        // Click งานของฉัน -> viewer's tasks + "ทุกคน" tasks + viewer's own Approved Leaves only
+        filterChips.listeners.click({ target: makeFakeFilterChip('mine') });
+        listHtml = viewList.innerHTML;
+        if (!listHtml.includes('ประชุมของฉัน') || !listHtml.includes('กิจกรรมรวมสำนักงาน')) {
+          chipFailures.push('mine chip must include viewer tasks and "ทุกคน" tasks');
+        }
+        if (listHtml.includes('ตรวจงานสมชาย')) {
+          chipFailures.push('mine chip must exclude tasks assigned only to other staff');
+        }
+        if (!listHtml.includes('ลากิจ') || listHtml.includes('ลาพักผ่อน')) {
+          chipFailures.push('mine chip must include only the viewer\'s own Approved Leaves');
+        }
+        if (listHtml.includes('data-entry-type="birthday"')) {
+          chipFailures.push('mine chip must exclude staff birthdays');
+        }
+
+        // Click ทั้งหมด -> restores all entries
+        filterChips.listeners.click({ target: makeFakeFilterChip('all') });
+        listHtml = viewList.innerHTML;
+        if (!listHtml.includes('ตรวจงานสมชาย') || !listHtml.includes('ลาพักผ่อน') || !listHtml.includes('data-entry-type="birthday"')) {
+          chipFailures.push('all chip must restore all tasks, leaves, and birthdays');
+        }
+      }
+
+      // Case 2: Public View -> hides staff-only chips (เฉพาะผู้ลา, งานของฉัน) automatically
+      resetScheduleState();
+      context.liff.isLoggedIn = () => false;
+      context.liff.getAccessToken = () => '';
+
+      fetchImpl = async () => okScheduleResponse(sampleMonth, {
+        full: false,
+        viewMonths: { back: -1, fwd: 6 },
+        items: [
+          { date: '2027-06-05', time: '09:00', title: 'กิจกรรมสาธารณะ 1' },
+          { date: '2027-06-08', time: '10:00', title: 'กิจกรรมสาธารณะ 2' },
+          { date: '2027-06-15', time: 'ทั้งวัน', title: '🎂 วันเกิด สมชาย', isBirthday: true },
+        ],
+        leaves: [
+          { date: '2027-06-05', name: 'สมหญิง', type: 'ลากิจ', range: '', period: '' },
+        ],
+      });
+
+      await ui.loadMonth(sampleMonth);
+      const pubChipHtml = filterChips.innerHTML;
+
+      if (!pubChipHtml.includes('data-filter-chip="all"') || !pubChipHtml.includes('data-filter-chip="tasks"')) {
+        chipFailures.push('Public View must render ทั้งหมด and เฉพาะงาน chips');
+      }
+      if (pubChipHtml.includes('data-filter-chip="leaves"') || pubChipHtml.includes('เฉพาะผู้ลา')) {
+        chipFailures.push('Public View must automatically hide เฉพาะผู้ลา chip');
+      }
+      if (pubChipHtml.includes('data-filter-chip="mine"') || pubChipHtml.includes('งานของฉัน')) {
+        chipFailures.push('Public View must automatically hide งานของฉัน chip');
+      }
+      const pubAllMatch = pubChipHtml.match(/<button[^>]*data-filter-chip="all"[^>]*>[\s\S]*?<\/button>/);
+      if (!pubAllMatch || !pubAllMatch[0].includes('>2<')) {
+        chipFailures.push('Public View ทั้งหมด chip must count only public Scheduled Tasks (2); got=' + (pubAllMatch && pubAllMatch[0]));
+      }
+    } finally {
+      context.liff.isLoggedIn = originalIsLoggedIn;
+      context.liff.getAccessToken = originalGetAccessToken;
+      resetScheduleState();
+    }
+
+    assert(
+      chipFailures.length === 0,
+      'SCHED-UI-19A category filter chips failed: ' +
+        chipFailures.join('; ')
+    );
+  }
+
+  // --------------------------------------------------------
+  // SCHED-UI-19B:
+  //
+  // Client-side in-month search filters cached month entries
+  // immediately without issuing API requests:
+  // - Public View matches only task title and location (never
+  //   leaks internal staff assignees/details/notes/leaves).
+  // - Staff View matches task title, location, assignees,
+  //   details, notes, and Approved Leaves.
+  // - Active search in the current month auto-reveals matching
+  //   past-day entries without permanently expanding past days.
+  // - Active category chip without search keeps past days
+  //   collapsed while updating the hidden matching count.
+  // --------------------------------------------------------
+  {
+    const searchFailures = [];
+    const RealDate = context.Date;
+    const originalIsLoggedIn = context.liff.isLoggedIn;
+    const originalGetAccessToken = context.liff.getAccessToken;
+    context.Date = createFixedDateClass(RealDate, '2026-12-15T03:00:00Z'); // 2026-12-15 10:00 Asia/Bangkok
+
+    try {
+      // Verify search input and clear button markup (btnClearSearch must not combine hidden + inline-flex)
+      const searchInputMatch = html.match(/<input[^>]*id="searchInput"[^>]*>/);
+      if (!searchInputMatch) {
+        searchFailures.push('markup must include in-month search input (id="searchInput")');
+      }
+      const clearSearchMatch = html.match(/<button[^>]*id="btnClearSearch"[^>]*>/);
+      if (!clearSearchMatch || !clearSearchMatch[0].includes('hidden') || clearSearchMatch[0].includes('inline-flex')) {
+        searchFailures.push('btnClearSearch must start hidden without conflicting inline-flex utility');
+      }
+
+      // Case 1: Staff View search across title, location, assignees, details, notes, leaves + past-day auto-reveal
+      resetScheduleState();
+      ui.state.liffReady = true;
+      context.liff.isLoggedIn = () => true;
+      context.liff.getAccessToken = () => 'staff-search-token';
+
+      let fetchCount = 0;
+      fetchImpl = async () => {
+        fetchCount += 1;
+        return okScheduleResponse('2026-12', {
+          full: true,
+          viewer: 'สมหญิง',
+          viewMonths: { back: -12, fwd: 12 },
+          items: [
+            {
+              date: '2026-12-05',
+              time: '09:00',
+              title: 'ประชุมงบประมาณ',
+              location: 'ห้องประชุมชั้น 2',
+              assignees: 'สมชาย',
+              details: 'เตรียมเอกสารงบไตรมาส',
+              notes: 'นำแฟลชไดรฟ์มาด้วย',
+            },
+            {
+              date: '2026-12-10',
+              time: '13:30',
+              title: 'ตรวจเยี่ยมพื้นที่',
+              location: 'รพ.สต.บ้านกลาง',
+              assignees: 'สมหญิง',
+            },
+            {
+              date: '2026-12-15',
+              time: '10:00',
+              title: 'ประชุมประจำสัปดาห์',
+              location: 'ห้องประชุม 1',
+              assignees: 'สมหญิง, มานี',
+            },
+            {
+              date: '2026-12-22',
+              time: '14:00',
+              title: 'อบรมความปลอดภัย',
+              location: 'อาคารอเนกประสงค์',
+              assignees: 'มานี',
+              details: 'อบรมดับเพลิงประจำปี',
+              notes: 'แต่งกายสุภาพ',
+            },
+          ],
+          leaves: [
+            { date: '2026-12-08', name: 'วิชัย', type: 'ลาพักผ่อน', range: '', period: '' },
+            { date: '2026-12-10', name: 'สมชาย', type: 'ลาป่วย', range: '', period: 'ครึ่งวันเช้า' },
+            { date: '2026-12-22', name: 'สมหญิง', type: 'ลากิจ', range: '', period: '' },
+          ],
+        });
+      };
+
+      await ui.loadMonth('2026-12');
+
+      const searchInput = document.getElementById('searchInput');
+      const filterChips = document.getElementById('filterChips');
+      const viewList = document.getElementById('viewList');
+      const fetchesAfterLoad = fetchCount;
+
+      if (typeof searchInput.listeners.input !== 'function') {
+        searchFailures.push('searchInput must attach an input event listener for immediate client-side filtering');
+      } else {
+        const typeQuery = q => {
+          searchInput.value = q;
+          searchInput.listeners.input({ target: searchInput });
+        };
+
+        // 1a. Search matching a past-day task's notes -> auto-reveals past day without hidden pastDaysPanel & zero extra fetches
+        const btnClearSearch = document.getElementById('btnClearSearch');
+        if (!btnClearSearch.classList.contains('hidden') || btnClearSearch.classList.contains('inline-flex')) {
+          searchFailures.push('btnClearSearch must be hidden (and without inline-flex) when search query is empty');
+        }
+        typeQuery('แฟลชไดรฟ์');
+        if (btnClearSearch.classList.contains('hidden') || !btnClearSearch.classList.contains('inline-flex')) {
+          searchFailures.push('btnClearSearch must swap hidden -> inline-flex when search query is non-empty');
+        }
+        if (fetchCount !== fetchesAfterLoad) {
+          searchFailures.push('in-month search must not issue extra API requests');
+        }
+        let rendered = viewList.innerHTML;
+        if (!rendered.includes('ประชุมงบประมาณ')) {
+          searchFailures.push('Staff View search must match task notes (แฟลชไดรฟ์ -> ประชุมงบประมาณ)');
+        }
+        if (rendered.includes('id="pastDaysPanel"') || rendered.includes('data-past-toggle="true"')) {
+          searchFailures.push('active search query in current month must auto-reveal matching past days without collapsing behind pastDaysPanel');
+        }
+        if (rendered.includes('อบรมความปลอดภัย') || rendered.includes('ประชุมประจำสัปดาห์')) {
+          searchFailures.push('search must exclude non-matching tasks');
+        }
+
+        // 1b. Search matching task details
+        typeQuery('ดับเพลิง');
+        rendered = viewList.innerHTML;
+        if (!rendered.includes('อบรมความปลอดภัย') || rendered.includes('ประชุมงบประมาณ')) {
+          searchFailures.push('Staff View search must match task details');
+        }
+
+        // 1c. Search matching assignee
+        typeQuery('มานี');
+        rendered = viewList.innerHTML;
+        if (!rendered.includes('ประชุมประจำสัปดาห์') || !rendered.includes('อบรมความปลอดภัย') || rendered.includes('ตรวจเยี่ยมพื้นที่')) {
+          searchFailures.push('Staff View search must match assignees');
+        }
+
+        // 1d. Search matching Approved Leave name/type (past day auto-revealed)
+        typeQuery('วิชัย');
+        rendered = viewList.innerHTML;
+        if (!rendered.includes('วิชัย') || !rendered.includes('ลาพักผ่อน')) {
+          searchFailures.push('Staff View search must match Approved Leaves (วิชัย)');
+        }
+        if (rendered.includes('id="pastDaysPanel"')) {
+          searchFailures.push('search matching past-day Approved Leave must auto-reveal past day');
+        }
+
+        // 1e. Clearing search restores collapsed past-days drawer (state.showPastDays stayed false)
+        typeQuery('');
+        rendered = viewList.innerHTML;
+        const pastToggleRestored = rendered.match(/<button[^>]*data-past-toggle="true"[^>]*>[\s\S]*?<\/button>/);
+        if (!pastToggleRestored || !pastToggleRestored[0].includes('aria-expanded="false"')) {
+          searchFailures.push('clearing search must restore collapsed past-days toggle (aria-expanded="false")');
+        }
+
+        // 1f. Active category chip WITHOUT search keeps past days collapsed and updates hidden matching count
+        // Leaves in past days: 2026-12-08 (วิชัย) and 2026-12-10 (สมชาย) => 2 วัน · 2 รายการ
+        filterChips.listeners.click({ target: makeFakeFilterChip('leaves') });
+        rendered = viewList.innerHTML;
+        const leavePastToggle = rendered.match(/<button[^>]*data-past-toggle="true"[^>]*>[\s\S]*?<\/button>/);
+        const leavePastPanel = rendered.match(/<div[^>]*id="pastDaysPanel"[^>]*>/);
+        if (!leavePastToggle || !leavePastToggle[0].includes('aria-expanded="false"')) {
+          searchFailures.push('category chip without search must keep past days collapsed (aria-expanded="false")');
+        } else if (!leavePastToggle[0].includes('2 วัน') || !leavePastToggle[0].includes('2 รายการ')) {
+          searchFailures.push('past-days toggle under เฉพาะผู้ลา must display hidden matching count (2 วัน · 2 รายการ); got=' + leavePastToggle[0]);
+        }
+        if (!leavePastPanel || !leavePastPanel[0].includes('hidden')) {
+          searchFailures.push('pastDaysPanel must stay hidden when only a category chip is active');
+        }
+        // 1g. Expanding past-days drawer hides the collapsed-past-days hint
+        const fakePastToggle = {
+          dataset: { pastToggle: 'true' },
+          closest(selector) {
+            return selector === '[data-past-toggle]' ? fakePastToggle : null;
+          },
+        };
+        viewList.listeners.click({ target: fakePastToggle });
+        if (viewList.innerHTML.includes('data-past-days-hint="true"')) {
+          searchFailures.push('expanding past-days drawer must hide the collapsed-past-days hint');
+        }
+        // Restore collapsed state
+        viewList.listeners.click({ target: fakePastToggle });
+      }
+
+      // Case 2: Public View search -> matches title & location ONLY, never internal staff fields
+      resetScheduleState();
+      context.liff.isLoggedIn = () => false;
+      context.liff.getAccessToken = () => '';
+
+      fetchImpl = async () => okScheduleResponse('2026-12', {
+        full: false,
+        viewMonths: { back: -1, fwd: 6 },
+        items: [
+          {
+            date: '2026-12-15',
+            time: '09:00',
+            title: 'กิจกรรมสาธารณะ',
+            location: 'ลานอเนกประสงค์',
+            assignees: 'ลับเฉพาะเจ้าหน้าที่',
+            details: 'รายละเอียดภายในลับ',
+            notes: 'หมายเหตุภายในลับ',
+          },
+        ],
+        leaves: [
+          { date: '2026-12-15', name: 'วิชัย', type: 'ลาพักผ่อน', range: '', period: '' },
+        ],
+      });
+
+      await ui.loadMonth('2026-12');
+      if (typeof searchInput.listeners.input === 'function') {
+        // Public location matches
+        searchInput.value = 'ลานอเนกประสงค์';
+        searchInput.listeners.input({ target: searchInput });
+        if (!viewList.innerHTML.includes('กิจกรรมสาธารณะ')) {
+          searchFailures.push('Public View search must match task location');
+        }
+        // Internal staff fields must NOT match in Public View
+        ['ลับเฉพาะเจ้าหน้าที่', 'รายละเอียดภายในลับ', 'หมายเหตุภายในลับ', 'วิชัย'].forEach(secret => {
+          searchInput.value = secret;
+          searchInput.listeners.input({ target: searchInput });
+          if (viewList.innerHTML.includes('กิจกรรมสาธารณะ') || viewList.innerHTML.includes('data-entry-type=') || !viewList.innerHTML.includes('data-empty-filter="true"')) {
+            searchFailures.push('Public View search must not match redacted internal field: ' + secret);
+          }
+        });
+      }
+    } finally {
+      context.Date = RealDate;
+      context.liff.isLoggedIn = originalIsLoggedIn;
+      context.liff.getAccessToken = originalGetAccessToken;
+      resetScheduleState();
+    }
+
+    assert(
+      searchFailures.length === 0,
+      'SCHED-UI-19B in-month search & past-day auto-reveal failed: ' +
+        searchFailures.join('; ')
+    );
+  }
+
+  // --------------------------------------------------------
+  // SCHED-UI-19C:
+  //
+  // Selected date, category chip, and search query combine
+  // via logical AND; an active-filter summary bar with one-tap
+  // "ล้างตัวกรอง" reset appears whenever any filter is active;
+  // and zero-match results show a dedicated empty state with
+  // a reset action that restores the unfiltered month from cache.
+  // --------------------------------------------------------
+  {
+    const andFailures = [];
+    const RealDate = context.Date;
+    const originalIsLoggedIn = context.liff.isLoggedIn;
+    const originalGetAccessToken = context.liff.getAccessToken;
+    context.Date = createFixedDateClass(RealDate, '2026-12-15T03:00:00Z'); // 2026-12-15 10:00 Asia/Bangkok
+
+    const makeFakeClearAllBtn = () => {
+      const btn = {
+        dataset: { clearFilters: 'true' },
+        closest(selector) {
+          return selector === '[data-clear-filters]' ? btn : null;
+        },
+      };
+      return btn;
+    };
+
+    try {
+      resetScheduleState();
+      ui.state.liffReady = true;
+      context.liff.isLoggedIn = () => true;
+      context.liff.getAccessToken = () => 'staff-and-token';
+
+      let fetchCount = 0;
+      fetchImpl = async () => {
+        fetchCount += 1;
+        return okScheduleResponse('2026-12', {
+          full: true,
+          viewer: 'สมหญิง',
+          viewMonths: { back: -12, fwd: 12 },
+          items: [
+            { date: '2026-12-15', time: '09:00', title: 'ประชุมทีมงาน', assignees: 'สมหญิง, สมชาย' },
+            { date: '2026-12-15', time: '13:00', title: 'ตรวจเอกสาร', assignees: 'สมชาย' },
+            { date: '2026-12-20', time: '10:00', title: 'ประชุมทีมงาน (นอกสถานที่)', assignees: 'สมชาย' },
+          ],
+          leaves: [
+            { date: '2026-12-15', name: 'สมชาย', type: 'ลาพักผ่อน', range: '', period: '' },
+            { date: '2026-12-20', name: 'สมหญิง', type: 'ลากิจ', range: '', period: '' },
+          ],
+        });
+      };
+
+      await ui.loadMonth('2026-12');
+      const fetchesAfterLoad = fetchCount;
+      const viewList = document.getElementById('viewList');
+      const miniCal = document.getElementById('miniCal');
+      const filterChips = document.getElementById('filterChips');
+      const searchInput = document.getElementById('searchInput');
+
+      // 1. Unfiltered -> no active-filter bar, no zero-match filter empty state
+      if (viewList.innerHTML.includes('data-active-filter-bar="true"') || viewList.innerHTML.includes('data-empty-filter="true"')) {
+        andFailures.push('unfiltered view must not render active-filter summary bar or zero-match filter empty state');
+      }
+
+      // 2. Category (เฉพาะงาน) AND Search (สมชาย) -> includes both tasks with สมชาย, excludes สมชาย's leave
+      filterChips.listeners.click({ target: makeFakeFilterChip('tasks') });
+      searchInput.value = 'สมชาย';
+      searchInput.listeners.input({ target: searchInput });
+
+      let rendered = viewList.innerHTML;
+      if (!rendered.includes('data-active-filter-bar="true"') || !rendered.includes('ล้างตัวกรอง') || !rendered.includes('data-clear-filters="true"')) {
+        andFailures.push('active category + search must render active-filter summary bar with ล้างตัวกรอง reset');
+      }
+      if (!rendered.includes('เฉพาะงาน') || !rendered.includes('สมชาย')) {
+        andFailures.push('active-filter summary bar must reflect active category and search query');
+      }
+      if (!rendered.includes('ประชุมทีมงาน') || !rendered.includes('ตรวจเอกสาร') || rendered.includes('data-entry-type="leaves-group"')) {
+        andFailures.push('tasks AND search must match tasks only and exclude leaves');
+      }
+
+      // 3. Add Selected Date (2026-12-15) + switch category to งานของฉัน + keep search "ประชุม"
+      // Logical AND of all 3: 2026-12-15 AND mine AND "ประชุม" => only "ประชุมทีมงาน" (1 entry)
+      miniCal.listeners.click({ target: makeFakeDateBtn('2026-12-15') });
+      filterChips.listeners.click({ target: makeFakeFilterChip('mine') });
+      searchInput.value = 'ประชุม';
+      searchInput.listeners.input({ target: searchInput });
+
+      rendered = viewList.innerHTML;
+      if (!rendered.includes('data-active-filter-bar="true"') || !rendered.includes('data-selected-day-bar="true"')) {
+        andFailures.push('triple AND filter must display active-filter summary bar including selected date');
+      }
+      if (!rendered.includes('ประชุมทีมงาน') || rendered.includes('ตรวจเอกสาร') || rendered.includes('นอกสถานที่') || rendered.includes('ลากิจ')) {
+        andFailures.push('triple AND filter (date + mine + search) must isolate only matching entry (ประชุมทีมงาน)');
+      }
+
+      // 4. Change search so logical AND yields 0 matches -> dedicated zero-match empty state with ล้างตัวกรอง reset
+      searchInput.value = 'ไม่มีงานนี้แน่นอน';
+      searchInput.listeners.input({ target: searchInput });
+      rendered = viewList.innerHTML;
+
+      const emptyMatch = rendered.match(/<div[^>]*data-empty-filter="true"[^>]*>[\s\S]*?<\/div>/);
+      if (!emptyMatch) {
+        andFailures.push('zero-match filter combination must render dedicated empty state (data-empty-filter="true")');
+      } else if (!emptyMatch[0].includes('ล้างตัวกรอง') || !emptyMatch[0].includes('data-clear-filters="true"')) {
+        andFailures.push('zero-match empty state must include a one-tap ล้างตัวกรอง reset button');
+      }
+
+      // 5. Clicking one-tap ล้างตัวกรอง clears date, category, and search with zero extra fetches & restores focus
+      const chipAllEl = document.getElementById('chip-all');
+      let chipAllFocusCalls = 0;
+      const origChipAllFocus = chipAllEl.focus;
+      chipAllEl.focus = () => { chipAllFocusCalls += 1; };
+
+      viewList.listeners.click({ target: makeFakeClearAllBtn() });
+      chipAllEl.focus = origChipAllFocus;
+
+      if (fetchCount !== fetchesAfterLoad) {
+        andFailures.push('clearing filters must re-render from cached data without API requests');
+      }
+      if (ui.state.selectedDate !== '' || ui.state.category !== 'all' || ui.state.query !== '' || searchInput.value !== '') {
+        andFailures.push('one-tap ล้างตัวกรอง must clear selectedDate, category, and search query');
+      }
+      if (chipAllFocusCalls !== 1) {
+        andFailures.push('one-tap ล้างตัวกรอง must restore keyboard focus to chip-all');
+      }
+      rendered = viewList.innerHTML;
+      if (rendered.includes('data-active-filter-bar="true"') || rendered.includes('data-empty-filter="true"')) {
+        andFailures.push('after clearing filters, active-filter bar and zero-match empty state must disappear');
+      }
+      if (!rendered.includes('ประชุมทีมงาน') || !rendered.includes('นอกสถานที่') || !rendered.includes('ลากิจ')) {
+        andFailures.push('after clearing filters, all month entries must be restored');
+      }
+
+      // 6. Zero-match in current month WITHOUT selectedDate also shows dedicated zero-match empty state (not empty-today)
+      searchInput.value = 'ไม่มีรายการตรงกัน';
+      searchInput.listeners.input({ target: searchInput });
+      rendered = viewList.innerHTML;
+      if (!rendered.includes('data-active-filter-bar="true"') || !rendered.includes('data-empty-filter="true"')) {
+        andFailures.push('zero-match search across current month must show active-filter bar and dedicated zero-match empty state');
+      }
+      if (rendered.includes('data-empty-today="true"')) {
+        andFailures.push('zero-match search must show dedicated filter empty state instead of empty-today card');
+      }
+    } finally {
+      context.Date = RealDate;
+      context.liff.isLoggedIn = originalIsLoggedIn;
+      context.liff.getAccessToken = originalGetAccessToken;
+      resetScheduleState();
+    }
+
+    assert(
+      andFailures.length === 0,
+      'SCHED-UI-19C unified AND filter bar & zero-match empty state failed: ' +
+        andFailures.join('; ')
+    );
+  }
+
+  // --------------------------------------------------------
+  // SCHED-UI-19D:
+  //
+  // Switching months clears selectedDate and search query
+  // while preserving the active category chip; if Staff View
+  // degrades to Public View, staff-only chips (เฉพาะผู้ลา,
+  // งานของฉัน) reset to ทั้งหมด and hide, while เฉพาะงาน
+  // persists across degradation.
+  // --------------------------------------------------------
+  {
+    const persistFailures = [];
+    const originalIsLoggedIn = context.liff.isLoggedIn;
+    const originalGetAccessToken = context.liff.getAccessToken;
+
+    try {
+      // 1. Authenticated month switch preserves เฉพาะผู้ลา while clearing selectedDate & search query
+      resetScheduleState();
+      ui.state.liffReady = true;
+      context.liff.isLoggedIn = () => true;
+      context.liff.getAccessToken = () => 'staff-persist-token';
+
+      let degradeNextMonth = false;
+      fetchImpl = async (url, options) => {
+        const body = JSON.parse(options.body);
+        if (degradeNextMonth) {
+          return okScheduleResponse(body.month, {
+            full: false,
+            authCode: 'UNAUTHORIZED',
+            viewMonths: { back: -1, fwd: 6 },
+            items: [
+              { date: body.month + '-06', time: '09:00', title: 'งานสาธารณะเดือนที่สาม' },
+            ],
+            leaves: [],
+          });
+        }
+        return okScheduleResponse(body.month, {
+          full: true,
+          viewer: 'สมหญิง',
+          viewMonths: { back: -12, fwd: 12 },
+          items: [
+            { date: body.month + '-05', time: '09:00', title: 'งานประจำเดือน ' + body.month, assignees: 'สมหญิง' },
+          ],
+          leaves: [
+            { date: body.month + '-05', name: 'สมชาย', type: 'ลาพักผ่อน', range: '', period: '' },
+          ],
+        });
+      };
+
+      await ui.loadMonth('2027-07');
+      const miniCal = document.getElementById('miniCal');
+      const filterChips = document.getElementById('filterChips');
+      const searchInput = document.getElementById('searchInput');
+      const viewList = document.getElementById('viewList');
+
+      miniCal.listeners.click({ target: makeFakeDateBtn('2027-07-05') });
+      filterChips.listeners.click({ target: makeFakeFilterChip('leaves') });
+      searchInput.value = 'สมชาย';
+      searchInput.listeners.input({ target: searchInput });
+
+      // Navigate to next month (2027-08) while still authenticated
+      await ui.loadMonth('2027-08');
+
+      if (ui.state.selectedDate !== '') {
+        persistFailures.push('switching months must clear selectedDate');
+      }
+      if (ui.state.query !== '' || searchInput.value !== '') {
+        persistFailures.push('switching months must clear search query and searchInput value');
+      }
+      if (ui.state.category !== 'leaves') {
+        persistFailures.push('switching months while authenticated must preserve active category chip (leaves); got=' + ui.state.category);
+      }
+      if (!viewList.innerHTML.includes('ลาพักผ่อน') || viewList.innerHTML.includes('งานประจำเดือน 2027-08')) {
+        persistFailures.push('preserved leaves chip must filter the newly loaded month immediately');
+      }
+
+      // 2. Auth degrades to Public View on month switch while staff-only chip (leaves) is active -> resets to all & hides staff chips
+      degradeNextMonth = true;
+      await ui.loadMonth('2027-09');
+
+      if (ui.state.full !== false) {
+        persistFailures.push('auth degradation must switch state.full to false');
+      }
+      if (ui.state.category !== 'all') {
+        persistFailures.push('auth degradation to Public View must reset staff-only chip (leaves) to all; got=' + ui.state.category);
+      }
+      if (filterChips.innerHTML.includes('data-filter-chip="leaves"') || filterChips.innerHTML.includes('data-filter-chip="mine"')) {
+        persistFailures.push('auth degradation to Public View must hide staff-only chips');
+      }
+      if (!viewList.innerHTML.includes('งานสาธารณะเดือนที่สาม')) {
+        persistFailures.push('after resetting leaves chip on auth degradation, Public View must render public Scheduled Tasks');
+      }
+
+      // 3. Same degradation check when งานของฉัน (mine) is active -> resets to all; when เฉพาะงาน (tasks) is active -> preserved
+      resetScheduleState();
+      ui.state.liffReady = true;
+      context.liff.isLoggedIn = () => true;
+      context.liff.getAccessToken = () => 'staff-persist-token-2';
+      degradeNextMonth = false;
+
+      await ui.loadMonth('2027-07');
+      filterChips.listeners.click({ target: makeFakeFilterChip('mine') });
+      degradeNextMonth = true;
+      await ui.loadMonth('2027-08');
+
+      if (ui.state.category !== 'all') {
+        persistFailures.push('auth degradation to Public View must reset staff-only chip (mine) to all; got=' + ui.state.category);
+      }
+
+      // Now verify เฉพาะงาน (tasks) persists across auth degradation
+      resetScheduleState();
+      ui.state.liffReady = true;
+      context.liff.isLoggedIn = () => true;
+      context.liff.getAccessToken = () => 'staff-persist-token-3';
+      degradeNextMonth = false;
+
+      await ui.loadMonth('2027-07');
+      filterChips.listeners.click({ target: makeFakeFilterChip('tasks') });
+      degradeNextMonth = true;
+      await ui.loadMonth('2027-08');
+
+      if (ui.state.category !== 'tasks') {
+        persistFailures.push('non-staff chip (tasks) must persist even if Staff View degrades to Public View; got=' + ui.state.category);
+      }
+
+      // 4. Filter controls hide during error state and reappear after recovery
+      fetchImpl = async () => {
+        throw new Error('temporary failure');
+      };
+      await ui.loadMonth('2027-09');
+      if (!document.getElementById('filterControls').classList.contains('hidden')) {
+        persistFailures.push('filterControls must hide during error state so stale counts are not interactive');
+      }
+      fetchImpl = async () => okScheduleResponse('2027-09', {
+        full: false,
+        viewMonths: { back: -1, fwd: 6 },
+        items: [{ date: '2027-09-05', time: '09:00', title: 'ฟื้นตัวหลังผิดพลาด' }],
+      });
+      await ui.loadMonth('2027-09');
+      if (document.getElementById('filterControls').classList.contains('hidden')) {
+        persistFailures.push('filterControls must reappear after recovering from error state');
+      }
+    } finally {
+      context.liff.isLoggedIn = originalIsLoggedIn;
+      context.liff.getAccessToken = originalGetAccessToken;
+      resetScheduleState();
+    }
+
+    assert(
+      persistFailures.length === 0,
+      'SCHED-UI-19D month-switch persistence & auth degradation reset failed: ' +
+        persistFailures.join('; ')
+    );
+  }
+
+  // --------------------------------------------------------
+  // SCHED-UI-19E:
+  //
+  // Horizontal swipe-to-change-month still works on normal
+  // schedule surfaces, but touch gestures originating inside
+  // horizontally scrollable controls (filter chip strip with
+  // data-swipe-guard, search inputs, or overflow-x scrollable
+  // ancestors) never trigger month navigation.
+  // --------------------------------------------------------
+  {
+    const swipeFailures = [];
+    const RealDate = context.Date;
+    const originalGetComputedStyle = context.window.getComputedStyle;
+    context.Date = createFixedDateClass(RealDate, '2026-12-15T03:00:00Z');
+
+    try {
+      resetScheduleState();
+      fetchImpl = async (url, options) => {
+        const body = JSON.parse(options.body);
+        return okScheduleResponse(body.month, {
+          viewMonths: { back: -1, fwd: 6 },
+          items: [
+            { date: body.month + '-10', time: '09:00', title: 'งานเดือน ' + body.month },
+          ],
+        });
+      };
+
+      await ui.loadMonth('2026-12');
+      await flushAsync();
+
+      const swipe = (target, startX, endX, startY, endY) => {
+        document.dispatchEvent('touchstart', {
+          target,
+          changedTouches: [{ clientX: startX, clientY: startY }],
+        });
+        document.dispatchEvent('touchend', {
+          target,
+          changedTouches: [{ clientX: endX, clientY: endY }],
+        });
+      };
+
+      // 1. Swipe starting inside filter chip strip (data-swipe-guard) must NOT navigate
+      const chipStripContainer = {
+        tagName: 'DIV',
+        dataset: { swipeGuard: 'true' },
+        scrollWidth: 480,
+        clientWidth: 320,
+        parentElement: null,
+      };
+      const chipTarget = {
+        tagName: 'BUTTON',
+        dataset: { filterChip: 'tasks' },
+        parentElement: chipStripContainer,
+        closest(selector) {
+          return selector.includes('[data-swipe-guard]') ? chipStripContainer : null;
+        },
+      };
+      swipe(chipTarget, 260, 120, 100, 102);
+      await flushAsync();
+      if (ui.state.month !== '2026-12') {
+        swipeFailures.push('horizontal swipe inside filter chip strip must not navigate months; got=' + ui.state.month);
+      }
+
+      // 2. Swipe starting inside search input must NOT navigate
+      const inputTarget = {
+        tagName: 'INPUT',
+        dataset: {},
+        parentElement: null,
+        closest(selector) {
+          return selector.includes('input') ? inputTarget : null;
+        },
+      };
+      swipe(inputTarget, 260, 120, 100, 100);
+      await flushAsync();
+      if (ui.state.month !== '2026-12') {
+        swipeFailures.push('horizontal swipe inside search input must not navigate months; got=' + ui.state.month);
+      }
+
+      // 3. Swipe starting inside a generic horizontally scrollable ancestor (overflow-x: auto, scrollWidth > clientWidth) must NOT navigate
+      const scrollableAncestor = {
+        tagName: 'DIV',
+        dataset: {},
+        scrollWidth: 500,
+        clientWidth: 320,
+        parentElement: null,
+      };
+      const innerChild = {
+        tagName: 'SPAN',
+        dataset: {},
+        scrollWidth: 80,
+        clientWidth: 80,
+        parentElement: scrollableAncestor,
+        closest() { return null; },
+      };
+      context.window.getComputedStyle = el => ({
+        overflowX: el === scrollableAncestor ? 'auto' : 'visible',
+      });
+      swipe(innerChild, 260, 120, 100, 100);
+      await flushAsync();
+      if (ui.state.month !== '2026-12') {
+        swipeFailures.push('horizontal swipe inside generic horizontally scrollable container must not navigate months; got=' + ui.state.month);
+      }
+
+      // 4. Swipe on normal non-scrollable schedule card DOES navigate to next month (2027-01)
+      const normalCard = {
+        tagName: 'ARTICLE',
+        dataset: {},
+        scrollWidth: 320,
+        clientWidth: 320,
+        parentElement: null,
+        closest() { return null; },
+      };
+      swipe(normalCard, 260, 140, 100, 105);
+      await flushAsync();
+      if (ui.state.month !== '2027-01') {
+        swipeFailures.push('horizontal swipe on normal schedule content must still navigate to next month (2027-01); got=' + ui.state.month);
+      }
+
+      // 5. touchcancel aborts in-flight swipe gesture
+      document.dispatchEvent('touchstart', {
+        target: normalCard,
+        changedTouches: [{ clientX: 120, clientY: 100 }],
+      });
+      document.dispatchEvent('touchcancel', { target: normalCard });
+      document.dispatchEvent('touchend', {
+        target: normalCard,
+        changedTouches: [{ clientX: 260, clientY: 100 }],
+      });
+      await flushAsync();
+      if (ui.state.month !== '2027-01') {
+        swipeFailures.push('touchcancel must abort swipe gesture; got=' + ui.state.month);
+      }
+    } finally {
+      if (originalGetComputedStyle === undefined) delete context.window.getComputedStyle;
+      else context.window.getComputedStyle = originalGetComputedStyle;
+      context.Date = RealDate;
+      resetScheduleState();
+    }
+
+    assert(
+      swipeFailures.length === 0,
+      'SCHED-UI-19E horizontal touch swipe guard failed: ' +
+        swipeFailures.join('; ')
     );
   }
 

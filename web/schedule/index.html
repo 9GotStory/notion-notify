@@ -101,14 +101,24 @@
 
       <!-- ===== ปฏิทินย่อของเดือนที่ดู — พับไว้บนมือถือเพื่อให้เห็นงานวันนี้ก่อน กางตลอดบนเดสก์ท็อป ===== -->
       <div id="miniCal" class="ui-card px-3 py-2 lg:p-3"></div>
-
-      <!-- ===== กรองงานของฉัน (โชว์เฉพาะโหมดเจ้าหน้าที่ที่รู้ชื่อผู้ดู) ===== -->
-      <div id="mineBar" class="hidden">
-        <button id="btnMine" type="button" aria-pressed="false" class="ui-btn-soft w-full">เฉพาะงานที่ฉันรับผิดชอบ</button>
-      </div>
     </aside>
 
     <main id="scheduleMain" class="min-w-0">
+      <!-- ===== แถบกรองประเภทและค้นหาในเดือน ===== -->
+      <section id="filterControls" aria-label="ตัวกรองตารางงาน" class="hidden mb-3 space-y-2">
+        <div class="relative">
+          <label for="searchInput" class="sr-only">ค้นหารายการในเดือนนี้</label>
+          <span aria-hidden="true" class="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-sm text-slate-400">🔍</span>
+          <input id="searchInput" type="search" autocomplete="off" inputmode="search"
+                 placeholder="ค้นหางาน หรือสถานที่ในเดือนนี้…"
+                 class="ui-field pl-9 pr-11 text-[13px]">
+          <button id="btnClearSearch" type="button" aria-label="ล้างคำค้นหา" hidden
+                  class="hidden absolute right-0 top-1/2 -translate-y-1/2 min-w-11 min-h-11 items-center justify-center rounded-control text-slate-400 hover:text-slate-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand">✕</button>
+        </div>
+        <div id="filterChips" role="group" aria-label="กรองตามประเภท" data-swipe-guard="true"
+             class="flex items-center gap-2 overflow-x-auto pb-0.5 -mx-0.5 px-0.5"></div>
+      </section>
+
       <!-- ===== รายการ ===== -->
       <section id="viewList"></section>
 
@@ -179,7 +189,8 @@
     deadToken: '',    // token ที่เซิร์ฟเวอร์ปฏิเสธไปแล้ว — ห้ามส่งซ้ำจนกว่า liff จะออกค่าใหม่ (ต่างค่า) มา
     full: false,      // โหมดเจ้าหน้าที่ (เห็นครบทุกฟิลด์)
     viewer: '',       // ชื่อต้นของผู้ดูจากเซิร์ฟเวอร์ (เฉพาะโหมดเจ้าหน้าที่) — ใช้กรองงานของตัวเอง
-    mine: false,      // เปิดกรองเฉพาะงานที่ตัวเองรับผิดชอบ (+ใบลาของตัวเอง)
+    category: 'all',  // ตัวกรองประเภท: 'all' | 'tasks' | 'leaves' | 'mine'
+    query: '',        // คำค้นหาในเดือนปัจจุบัน (กรองจากแคชโดยไม่ยิง API เพิ่ม)
     liffReady: false, // มี LIFF แอปของหน้านี้ให้ใช้
     enriching: false, // กำลังตรวจสิทธิ์และดึงข้อมูล Staff View ในฉากหลัง
     showPastDays: false, // กางวันที่ผ่านมาในเดือนปัจจุบัน (พับไว้เป็นค่าเริ่มต้น)
@@ -452,7 +463,8 @@
   function showStatus(which) {
     $('viewLoading').classList.toggle('hidden', which !== 'loading');
     $('viewError').classList.toggle('hidden', which !== 'error');
-    // ซ่อนรายการเดิมตอนโหลด/ผิดพลาด — กันเนื้อหาเดือนเก่าค้างปนกับสถานะใหม่ให้สับสน
+    // ซ่อนรายการเดิมและแถบตัวกรองตอนโหลด/ผิดพลาด — กันเนื้อหาหรือตัวเลขเดือนเก่าค้างปนกับสถานะใหม่
+    $('filterControls').classList.toggle('hidden', which !== 'none');
     $('viewList').classList.toggle('hidden', which !== 'none');
     if (which === 'none') $('viewList').innerHTML = '';
   }
@@ -473,6 +485,7 @@
     $('btnMonth').disabled = loading;
     $('btnRefresh').disabled = loading;
     $('btnToday').disabled = loading;
+    if ($('searchInput')) $('searchInput').disabled = loading;
   }
 
   // ปุ่มลัด "กลับไปวันนี้" แสดงเฉพาะเมื่อดูเดือนอื่น หรือเลือกวันอื่นที่ไม่ใช่วันนี้
@@ -838,14 +851,130 @@
     );
   }
 
-  function buildDayBuckets_(data) {
-    const filtering = !!(state.full && state.mine && state.viewer);
-    const visibleItems = (data.items || []).filter(item => {
-      if (item && item.isBirthday && !state.full) return false;
-      return !filtering || isMine(item);
+  const CATEGORY_LABELS = {
+    all: 'ทั้งหมด',
+    tasks: 'เฉพาะงาน',
+    leaves: 'เฉพาะผู้ลา',
+    mine: 'งานของฉัน',
+  };
+
+  function computeMonthlyCategoryCounts_(data) {
+    const items = (data && data.items) || [];
+    const leaves = state.full ? ((data && data.leaves) || []) : [];
+    let tasks = 0;
+    let birthdays = 0;
+    let mineTasks = 0;
+    items.forEach(item => {
+      if (!item) return;
+      if (item.isBirthday) {
+        if (state.full) birthdays += 1;
+        return;
+      }
+      tasks += 1;
+      if (state.full && state.viewer && isMine(item)) mineTasks += 1;
     });
-    const visibleLeaves = state.full
-      ? (data.leaves || []).filter(row => !filtering || row.name === state.viewer)
+    const mineLeaves = (state.full && state.viewer)
+      ? leaves.filter(row => row && row.name === state.viewer).length
+      : 0;
+    return {
+      all: tasks + leaves.length + birthdays,
+      tasks: tasks,
+      leaves: leaves.length,
+      mine: mineTasks + mineLeaves,
+    };
+  }
+
+  function renderFilterChips_(data) {
+    const container = $('filterChips');
+    if (!container) return;
+    const counts = computeMonthlyCategoryCounts_(data || state.currentData);
+    const chipKeys = ['all', 'tasks'];
+    if (state.full) {
+      chipKeys.push('leaves');
+      if (state.viewer) chipKeys.push('mine');
+    }
+    container.innerHTML = chipKeys.map(key => {
+      const label = CATEGORY_LABELS[key] || key;
+      const count = counts[key] || 0;
+      const active = state.category === key;
+      const chipClass = active
+        ? 'border-brand bg-brand text-white shadow-xs'
+        : 'border-border bg-white text-slate-700 hover:bg-slate-50';
+      const countClass = active
+        ? 'bg-white/20 text-white'
+        : 'bg-slate-100 text-slate-600';
+      return (
+        '<button id="chip-' + key + '" type="button" data-filter-chip="' + key + '" aria-pressed="' + (active ? 'true' : 'false') + '" ' +
+                'class="inline-flex min-h-11 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3.5 py-2 text-[13px] font-semibold transition-colors motion-reduce:transition-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand ' + chipClass + '">' +
+          '<span>' + escapeHtml(label) + '</span>' +
+          '<span data-chip-count="' + key + '" class="inline-flex min-w-[1.25rem] items-center justify-center rounded-full px-1.5 py-0.5 text-xs font-bold tabular-nums ' + countClass + '">' + count + '</span>' +
+        '</button>'
+      );
+    }).join('');
+  }
+
+  function normalizeQuery_(raw) {
+    return String(raw == null ? '' : raw).trim().toLowerCase();
+  }
+
+  function matchesFields_(fields, needle) {
+    if (!needle) return true;
+    return fields.some(val => String(val == null ? '' : val).toLowerCase().indexOf(needle) !== -1);
+  }
+
+  function matchesTaskQuery_(item, needle) {
+    if (!needle) return true;
+    const fields = [item.title, item.location];
+    if (state.full) {
+      fields.push(item.assignees, item.details, item.notes);
+      if (Array.isArray(item.assigneesOnLeave)) fields.push(item.assigneesOnLeave.join(' '));
+    }
+    return matchesFields_(fields, needle);
+  }
+
+  function matchesLeaveQuery_(row, needle) {
+    return matchesFields_([row.name, row.type, row.period, row.range], needle);
+  }
+
+  function matchesBirthdayQuery_(item, needle) {
+    return matchesFields_([item.title, item.details], needle);
+  }
+
+  function syncSearchControls_() {
+    const input = $('searchInput');
+    if (input) {
+      input.placeholder = state.full
+        ? 'ค้นหางาน สถานที่ ผู้รับผิดชอบ หรือผู้ลา…'
+        : 'ค้นหางาน หรือสถานที่ในเดือนนี้…';
+      if (input.value !== state.query) input.value = state.query;
+    }
+    const clearBtn = $('btnClearSearch');
+    if (clearBtn) {
+      const hasQuery = !!normalizeQuery_(state.query);
+      clearBtn.hidden = !hasQuery;
+      clearBtn.classList.toggle('hidden', !hasQuery);
+      clearBtn.classList.toggle('inline-flex', hasQuery);
+    }
+  }
+
+  function buildDayBuckets_(data) {
+    const category = state.category || 'all';
+    const needle = normalizeQuery_(state.query);
+    const filtering = category !== 'all' || !!needle;
+    const includeTasks = category === 'all' || category === 'tasks' || category === 'mine';
+    const includeLeaves = state.full && (category === 'all' || category === 'leaves' || category === 'mine');
+    const includeBirthdays = state.full && category === 'all';
+    const mineOnly = !!(state.full && category === 'mine' && state.viewer);
+
+    const visibleItems = (data.items || []).filter(item => {
+      if (!item) return false;
+      if (item.isBirthday) return includeBirthdays && matchesBirthdayQuery_(item, needle);
+      if (!includeTasks) return false;
+      if (mineOnly && !isMine(item)) return false;
+      return matchesTaskQuery_(item, needle);
+    });
+    const visibleLeaves = includeLeaves
+      ? (data.leaves || []).filter(row => row && (!mineOnly || row.name === state.viewer) && matchesLeaveQuery_(row, needle))
       : [];
     const dayBuckets = {};
     const itemsByDate = {};
@@ -868,52 +997,139 @@
     });
 
     const dates = Object.keys(dayBuckets).sort();
-    return { filtering: filtering, dayBuckets: dayBuckets, itemsByDate: itemsByDate, leavesByDate: leavesByDate, dates: dates };
+    return { filtering: filtering, needle: needle, dayBuckets: dayBuckets, itemsByDate: itemsByDate, leavesByDate: leavesByDate, dates: dates };
+  }
+
+  function countBucketEntries_(bucket) {
+    if (!bucket) return 0;
+    return bucket.tasks.length + (state.full ? bucket.leaves.length + bucket.birthdays.length : 0);
+  }
+
+  function renderActiveFilterBar_(selectedDate, category, rawQuery, matchCount) {
+    const queryText = String(rawQuery || '').trim();
+    const hasCategory = category !== 'all';
+    if (!selectedDate && !hasCategory && !queryText) return '';
+    const pills = [];
+    if (selectedDate) {
+      const dateText = dayLabel(selectedDate);
+      pills.push(
+        '<button id="btnClearSelectedDate" type="button" data-clear-selected-date="true" ' +
+                'aria-label="ดูทั้งเดือน (ยกเลิก ' + escapeHtml(dateText) + ')" ' +
+                'class="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-sky-200 bg-white px-3 py-1 text-[13px] font-semibold text-info hover:bg-sky-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand">' +
+          '<span>' + escapeHtml(dateText) + '</span>' +
+          '<span aria-hidden="true" class="text-xs opacity-75">✕</span>' +
+        '</button>'
+      );
+    }
+    if (hasCategory) {
+      pills.push(
+        '<span class="inline-flex items-center rounded-full border border-sky-200 bg-white px-2.5 py-1 text-[13px] font-semibold text-info">' +
+          escapeHtml(CATEGORY_LABELS[category] || category) +
+        '</span>'
+      );
+    }
+    if (queryText) {
+      pills.push(
+        '<span class="inline-flex items-center rounded-full border border-sky-200 bg-white px-2.5 py-1 text-[13px] font-semibold text-info">' +
+          'ค้นหา “' + escapeHtml(queryText) + '”' +
+        '</span>'
+      );
+    }
+    return (
+      '<div data-active-filter-bar="true"' + (selectedDate ? ' data-selected-day-bar="true"' : '') +
+           ' role="status" aria-live="polite" ' +
+           'class="ui-alert ui-alert-info mb-4 flex flex-wrap items-center justify-between gap-2 py-2 text-[13px]">' +
+        '<div class="flex flex-wrap items-center gap-1.5 min-w-0">' +
+          pills.join('') +
+          '<span data-filter-match-count="true" class="px-1 text-[13px] font-semibold text-info">พบ ' + matchCount + ' รายการ</span>' +
+        '</div>' +
+        '<button id="btnClearFilters" type="button" data-clear-filters="true" ' +
+                'class="ui-btn-soft min-h-11 shrink-0 px-3 py-2 text-[13px] whitespace-nowrap">ล้างตัวกรอง</button>' +
+      '</div>'
+    );
+  }
+
+  function renderZeroMatchEmptyState_(selectedDate) {
+    return (
+      '<div data-empty-filter="true" class="ui-empty-state">' +
+        '<p class="text-sm font-bold text-slate-800">ไม่พบรายการที่ตรงกับตัวกรอง</p>' +
+        '<p class="text-[13px] text-text-muted mt-1">' +
+          (selectedDate
+            ? 'ไม่มีรายการในวันที่เลือกที่ตรงกับเงื่อนไขปัจจุบัน ลองล้างตัวกรองเพื่อดูรายการทั้งหมด'
+            : 'ไม่มีรายการในเดือนนี้ที่ตรงกับเงื่อนไขปัจจุบัน ลองล้างตัวกรองเพื่อดูรายการทั้งหมด') +
+        '</p>' +
+        '<button type="button" data-clear-filters="true" class="ui-btn-soft mt-4">ล้างตัวกรอง</button>' +
+      '</div>'
+    );
   }
 
   function renderScheduleList_(data, prebuilt) {
-    const { filtering, dayBuckets, dates } = prebuilt || buildDayBuckets_(data);
+    const { filtering, needle, dayBuckets, dates } = prebuilt || buildDayBuckets_(data);
     const isCurrentMonth = !!(state.today && state.month === state.today.slice(0, 7));
     const selectedDate = (state.selectedDate && state.selectedDate.slice(0, 7) === state.month)
       ? state.selectedDate
       : '';
+    const hasSearch = !!needle;
+    const category = state.category || 'all';
+    const hasActiveFilters = !!(selectedDate || filtering);
+    const matchCount = selectedDate
+      ? countBucketEntries_(dayBuckets[selectedDate])
+      : dates.reduce((sum, d) => sum + countBucketEntries_(dayBuckets[d]), 0);
+    const activeBarHtml = renderActiveFilterBar_(selectedDate, category, state.query, matchCount);
+
     let html = '';
     if (selectedDate) {
       const variant = selectedDate === state.today
         ? 'today'
         : (isCurrentMonth && selectedDate < state.today ? 'past' : 'upcoming');
       const bucket = dayBuckets[selectedDate];
-      const hasEntries = !!(bucket && (bucket.tasks.length + (state.full ? bucket.leaves.length + bucket.birthdays.length : 0) > 0));
-      const selectedBar =
-        '<div data-selected-day-bar="true" class="ui-alert ui-alert-info mb-4 flex flex-wrap items-center justify-between gap-2 py-2.5 text-[13px]">' +
-          '<span class="min-w-0 font-semibold">กำลังแสดงเฉพาะ · ' + escapeHtml(dayLabel(selectedDate)) + '</span>' +
-          '<button id="btnClearSelectedDate" type="button" data-clear-selected-date="true" ' +
-                  'class="ui-btn-soft min-h-11 shrink-0 px-3 py-2 text-[13px] whitespace-nowrap">ดูทั้งเดือน</button>' +
-        '</div>';
-      const selectedBody = (hasEntries || variant === 'today')
+      const hasEntries = matchCount > 0;
+      const selectedBody = hasEntries
         ? renderDaySection(selectedDate, bucket, variant, filtering)
-        : '<div class="ui-empty-state"><p class="text-text-muted text-sm">' +
-            (filtering ? 'ไม่มีงานที่คุณรับผิดชอบในวันที่เลือก' : 'ไม่มีรายการในวันที่เลือก') +
-          '</p></div>';
-      html = selectedBar + selectedBody;
+        : (variant === 'today' && !filtering
+          ? renderDaySection(selectedDate, bucket, variant, false)
+          : renderZeroMatchEmptyState_(selectedDate));
+      html = activeBarHtml + selectedBody;
     } else if (isCurrentMonth) {
       const pastDates = dates.filter(d => d < state.today);
       const upcomingDates = dates.filter(d => d > state.today);
-      const todayHtml = renderDaySection(state.today, dayBuckets[state.today], 'today', filtering);
-      const pastHtml = renderPastDaysDrawer(pastDates, dayBuckets, filtering);
-      const upcomingHtml = upcomingDates.map(date =>
-        renderDaySection(date, dayBuckets[date], 'upcoming', filtering)
-      ).join('');
-      const emptyMonthNote = !dates.length
-        ? '<p class="py-6 text-center text-text-muted text-[13px]">' +
-            (filtering ? 'ไม่มีงานที่คุณรับผิดชอบในเดือนนี้' : 'ไม่มีรายการอื่นในเดือนนี้') + '</p>'
-        : '';
-      html = todayHtml + pastHtml + upcomingHtml + emptyMonthNote;
+      const hasTodayMatches = countBucketEntries_(dayBuckets[state.today]) > 0;
+      if (hasActiveFilters && !dates.length) {
+        html = activeBarHtml + renderZeroMatchEmptyState_('');
+      } else if (hasSearch) {
+        const todayHtml = hasTodayMatches
+          ? renderDaySection(state.today, dayBuckets[state.today], 'today', filtering)
+          : '';
+        const revealedPastHtml = pastDates.length
+          ? '<div data-past-days-revealed="true">' +
+              pastDates.map(date => renderDaySection(date, dayBuckets[date], 'past', filtering)).join('') +
+            '</div>'
+          : '';
+        const upcomingHtml = upcomingDates.map(date =>
+          renderDaySection(date, dayBuckets[date], 'upcoming', filtering)
+        ).join('');
+        html = activeBarHtml + todayHtml + revealedPastHtml + upcomingHtml;
+      } else {
+        const todayHtml = (!filtering || hasTodayMatches)
+          ? renderDaySection(state.today, dayBuckets[state.today], 'today', filtering)
+          : '';
+        const pastHtml = renderPastDaysDrawer(pastDates, dayBuckets, filtering);
+        const upcomingHtml = upcomingDates.map(date =>
+          renderDaySection(date, dayBuckets[date], 'upcoming', filtering)
+        ).join('');
+        const emptyMonthNote = !dates.length
+          ? '<p class="py-6 text-center text-text-muted text-[13px]">ไม่มีรายการอื่นในเดือนนี้</p>'
+          : (filtering && !state.showPastDays && !hasTodayMatches && !upcomingDates.length && pastDates.length
+            ? '<p data-past-days-hint="true" class="py-4 text-center text-text-muted text-[13px]">ไม่มีรายการที่ตรงกับตัวกรองในวันนี้หรือวันถัดไป — แตะแถบด้านบนเพื่อดูวันที่ผ่านมา</p>'
+            : '');
+        html = activeBarHtml + todayHtml + pastHtml + upcomingHtml + emptyMonthNote;
+      }
     } else {
       html = dates.length
-        ? dates.map(date => renderDaySection(date, dayBuckets[date], 'upcoming', filtering)).join('')
-        : '<div class="ui-empty-state"><p class="text-text-muted text-sm">' +
-            (filtering ? 'ไม่มีงานที่คุณรับผิดชอบในเดือนนี้' : 'ยังไม่มีรายการในเดือนนี้') + '</p></div>';
+        ? activeBarHtml + dates.map(date => renderDaySection(date, dayBuckets[date], 'upcoming', filtering)).join('')
+        : (hasActiveFilters
+          ? activeBarHtml + renderZeroMatchEmptyState_('')
+          : '<div class="ui-empty-state"><p class="text-text-muted text-sm">ยังไม่มีรายการในเดือนนี้</p></div>');
     }
     $('viewList').innerHTML = html;
   }
@@ -926,6 +1142,8 @@
   function renderMonth(data) {
     state.currentData = data;
     showStatus('none');
+    syncSearchControls_();
+    renderFilterChips_(data);
     const buckets = buildDayBuckets_(data);
     renderMiniCalendarFromData_(data, buckets);
     renderScheduleList_(data, buckets);
@@ -940,13 +1158,17 @@
     el.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'start' });
   }
 
-  // ชิปกรอง "งานของฉัน": โชว์เฉพาะโหมดเจ้าหน้าที่ที่รู้ชื่อผู้ดู สถานะกด/หน้าตาอิง state.mine
-  function syncMineChip() {
-    $('mineBar').classList.toggle('hidden', !(state.full && state.viewer));
-    const btn = $('btnMine');
-    btn.setAttribute('aria-pressed', state.mine ? 'true' : 'false');
-    btn.className = (state.mine ? 'ui-btn-primary' : 'ui-btn-soft') + ' w-full';
-    btn.textContent = (state.mine ? '✓ ' : '') + 'เฉพาะงานที่ฉันรับผิดชอบ';
+  function isCategoryAllowed_(category) {
+    if (category === 'all' || category === 'tasks') return true;
+    if (category === 'leaves') return !!state.full;
+    if (category === 'mine') return !!(state.full && state.viewer);
+    return false;
+  }
+
+  function normalizeCategoryForMode_() {
+    if (!isCategoryAllowed_(state.category)) {
+      state.category = 'all';
+    }
   }
 
   const MODE_BADGE_BASE_CLASS =
@@ -988,11 +1210,12 @@
     state.viewer = data.viewer || '';
     if (data.viewMonths) state.viewMonths = data.viewMonths; // วงดูตามโหมดจากเซิร์ฟเวอร์ (source of truth เดียว)
     if (!state.full) {
-      state.mine = false; // หลุดโหมดเจ้าหน้าที่ (token หมดอายุ) → ยกเลิกกรองไปด้วย
       state.expandedCards.clear();
     }
+    normalizeCategoryForMode_();
     syncModeBadge_();
-    syncMineChip();
+    syncSearchControls_();
+    renderFilterChips_(data);
   }
 
   // LIFF พร้อมหลังจาก public calendar แสดงแล้ว:
@@ -1130,8 +1353,10 @@
     state.month = month;
     state.showPastDays = false;
     state.selectedDate = '';
+    state.query = '';
     state.expandedCards.clear();
     state.currentData = null;
+    syncSearchControls_();
     if (state.enriching) {
       enrichmentSeq += 1;
       state.enriching = false;
@@ -1281,6 +1506,22 @@
     if (nextDateBtn) nextDateBtn.focus();
   });
   $('viewList').addEventListener('click', function (e) {
+    const clearAllBtn = e.target.closest('[data-clear-filters]');
+    if (clearAllBtn) {
+      state.selectedDate = '';
+      state.category = 'all';
+      state.query = '';
+      state.expandedCards.clear();
+      syncSearchControls_();
+      if (state.currentData) renderMonth(state.currentData);
+      else {
+        renderFilterChips_(null);
+        syncTodayButton_();
+      }
+      const chipAll = $('chip-all');
+      if (chipAll) chipAll.focus();
+      return;
+    }
     const clearDateBtn = e.target.closest('[data-clear-selected-date]');
     if (clearDateBtn) {
       state.selectedDate = '';
@@ -1312,14 +1553,55 @@
   // ---------- ปัดนิ้วเปลี่ยนเดือน ----------
   // ปัดแนวนอน = เปลี่ยนเดือน (ต้องชัดกว่าแนวตั้งอย่างน้อย 1.5 เท่า กันขโมยการเลื่อนอ่านลิสต์)
   // ยึดสถานะ disabled ของปุ่ม ‹ › เป็นเงื่อนไข — มันรวม "กำลังโหลด" และ "ชนขอบเขตเดือน" ไว้แล้ว
+  // และข้าม gesture ที่เริ่มจากคอนโทรลที่เลื่อนแนวนอนได้ (เช่น แถบชิปกรอง หรือช่องค้นหา)
   const SWIPE_MIN_PX = 60;
   let touchStart = null;
+  function isHorizontallyScrollable_(el) {
+    if (!el) return false;
+    if (el.dataset && el.dataset.swipeGuard === 'true') return true;
+    const tag = String(el.tagName || '').toUpperCase();
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+    const scrollW = Number(el.scrollWidth || 0);
+    const clientW = Number(el.clientWidth || 0);
+    if (scrollW > clientW + 1) {
+      if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
+        try {
+          const overflowX = window.getComputedStyle(el).overflowX;
+          if (overflowX === 'auto' || overflowX === 'scroll') return true;
+        } catch (err) {
+          return true;
+        }
+      } else {
+        return true;
+      }
+    }
+    return false;
+  }
+  function shouldIgnoreSwipe_(target) {
+    if (!target) return false;
+    if (typeof target.closest === 'function' && target.closest('[data-swipe-guard], input, textarea, select')) {
+      return true;
+    }
+    let node = target;
+    while (node && node !== document.body && node !== document.documentElement) {
+      if (isHorizontallyScrollable_(node)) return true;
+      node = node.parentElement || null;
+    }
+    return false;
+  }
   document.addEventListener('touchstart', function (e) {
+    if (!e || !e.changedTouches || !e.changedTouches.length || shouldIgnoreSwipe_(e.target)) {
+      touchStart = null;
+      return;
+    }
     const t = e.changedTouches[0];
     touchStart = { x: t.clientX, y: t.clientY };
   }, { passive: true });
+  document.addEventListener('touchcancel', function () {
+    touchStart = null;
+  }, { passive: true });
   document.addEventListener('touchend', function (e) {
-    if (!touchStart) return;
+    if (!touchStart || !e || !e.changedTouches || !e.changedTouches.length) return;
     const t = e.changedTouches[0];
     const dx = t.clientX - touchStart.x;
     const dy = t.clientY - touchStart.y;
@@ -1329,12 +1611,37 @@
     if ($(forward ? 'btnNext' : 'btnPrev').disabled) return;
     loadMonth(shiftMonth(state.month, forward ? 1 : -1));
   }, { passive: true });
-  $('btnMine').addEventListener('click', function () {
-    state.mine = !state.mine;
+  function clearSearch_() {
+    state.query = '';
     state.expandedCards.clear();
-    syncMineChip();
-    const data = state.cache[cacheKey(state.month)];
-    if (data) renderMonth(data); // กรองจากข้อมูลที่โหลดแล้ว ไม่ยิง API ซ้ำ
+    syncSearchControls_();
+    if (state.currentData) renderMonth(state.currentData);
+    $('searchInput').focus();
+  }
+  $('searchInput').addEventListener('input', function (e) {
+    state.query = e && e.target ? String(e.target.value || '') : '';
+    state.expandedCards.clear();
+    syncSearchControls_();
+    if (state.currentData) renderMonth(state.currentData);
+  });
+  $('searchInput').addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' && state.query) {
+      e.preventDefault();
+      clearSearch_();
+    }
+  });
+  $('btnClearSearch').addEventListener('click', clearSearch_);
+  $('filterChips').addEventListener('click', function (e) {
+    const chip = e.target.closest('[data-filter-chip]');
+    if (!chip) return;
+    const next = chip.dataset.filterChip;
+    if (!next || !isCategoryAllowed_(next)) return;
+    state.category = (next !== 'all' && state.category === next) ? 'all' : next;
+    state.expandedCards.clear();
+    if (state.currentData) renderMonth(state.currentData);
+    else renderFilterChips_(null);
+    const focusChip = $('chip-' + state.category);
+    if (focusChip) focusChip.focus();
   });
   $('btnRetry').addEventListener('click', function () {
     return loadMonth(state.month);

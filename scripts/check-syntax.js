@@ -490,7 +490,7 @@ function checkScheduleLifecycleContracts() {
   });
 }
 
-function checkScheduleMineContracts() {
+function checkScheduleFilterContracts() {
   const calendarFile = 'apps/main/Calendar.gs';
   const calendar = fs.readFileSync(path.join(root, calendarFile), 'utf8');
   const calendarRequired = [
@@ -513,8 +513,13 @@ function checkScheduleMineContracts() {
   const pageFile = 'web/schedule/index.html';
   const page = fs.readFileSync(path.join(root, pageFile), 'utf8');
   const pageRequired = [
-    'id="btnMine"',
-    "btn.setAttribute('aria-pressed', state.mine ? 'true' : 'false')",
+    'id="filterChips"',
+    'id="searchInput"',
+    'data-filter-chip="',
+    `aria-pressed="' + (active ? 'true' : 'false') + '"`,
+    'data-active-filter-bar="true"',
+    'data-clear-filters="true"',
+    'data-empty-filter="true"',
     "names.indexOf(state.viewer) !== -1 || names.indexOf('ทุกคน') !== -1",
     'row.name === state.viewer',
     'function prefetchNeighbors(month)',
@@ -637,6 +642,9 @@ function checkScheduleUxContracts() {
     "e.target.closest('[data-mini-cal-toggle]')",
     "e.target.closest('[data-select-date]')",
     "e.target.closest('[data-clear-selected-date]')",
+    "e.target.closest('[data-clear-filters]')",
+    'data-swipe-guard="true"',
+    'function shouldIgnoreSwipe_(target)',
     'const SWIPE_MIN_PX = 60;',
     "if ($(forward ? 'btnNext' : 'btnPrev').disabled) return",
   ];
@@ -847,7 +855,7 @@ checkDesignSystemContracts();
 checkLogRetentionContracts();
 checkAdminLogPaginationContracts();
 checkScheduleLifecycleContracts();
-checkScheduleMineContracts();
+checkScheduleFilterContracts();
 checkScheduleMonthPickerContracts();
 checkSchedulePhase1Contracts();
 checkSchedulePhase2Contracts();
