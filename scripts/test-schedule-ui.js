@@ -279,6 +279,9 @@ async function run() {
     ui.state.viewer = '';
     ui.state.mine = false;
     ui.state.enriching = false;
+    ui.state.showPastDays = false;
+    ui.state.expandedCards.clear();
+    ui.state.currentData = null;
   }
 
   // --------------------------------------------------------
@@ -706,7 +709,7 @@ async function run() {
       if (!modeBadgeText.textContent.includes('สมหญิง')) {
         enrichUiFailures.push('completed enrichment must display viewer name "สมหญิง" in badge; got=' + modeBadgeText.textContent);
       }
-      if (!viewList.innerHTML.includes('สมหญิง, สมชาย')) {
+      if (!viewList.innerHTML.includes('สมหญิง') || !viewList.innerHTML.includes('สมชาย')) {
         enrichUiFailures.push('completed enrichment must render Staff View assignee details');
       }
 
@@ -2033,6 +2036,643 @@ async function run() {
     'SCHED-REL-P06B auth fallback consumption failed: ' +
       authConsumptionFailures.join('; ')
   );
+
+  // --------------------------------------------------------
+  // SCHED-UI-17A:
+  //
+  // Day headers show visual date badge, full Thai weekday/date
+  // label, and daily summary counts; entries within a day render
+  // deterministically: Timed Tasks (ascending 24h time, tie-broken
+  // by Thai title, excluding 00:00 midnight), all-day Scheduled
+  // Tasks (by Thai title), one grouped Approved Leaves block,
+  // and compact pink birthday banners.
+  // --------------------------------------------------------
+  {
+    const orderFailures = [];
+    const sampleMonth = '2027-03';
+    const originalIsLoggedIn = context.liff.isLoggedIn;
+    const originalGetAccessToken = context.liff.getAccessToken;
+    context.liff.isLoggedIn = () => true;
+    context.liff.getAccessToken = () => 'staff-order-token';
+
+    try {
+      resetScheduleState();
+      ui.state.liffReady = true;
+
+      fetchImpl = async () => okScheduleResponse(sampleMonth, {
+        full: true,
+        viewer: 'สมหญิง',
+        viewMonths: { back: -12, fwd: 12 },
+        items: [
+          {
+            date: '2027-03-10',
+            time: 'ทั้งวัน',
+            title: 'อบรมระบบ',
+          },
+          {
+            date: '2027-03-10',
+            time: '13:30–15:00',
+            title: 'ประชุมบ่าย',
+          },
+          {
+            date: '2027-03-10',
+            time: '09:00',
+            title: 'ตรวจเยี่ยม ข',
+          },
+          {
+            date: '2027-03-10',
+            time: 'ทั้งวัน',
+            title: '🎂 วันเกิด มานี ใจดี',
+            details: 'สุขสันต์วันเกิด! 🎉',
+            isBirthday: true,
+          },
+          {
+            date: '2027-03-10',
+            time: '09:00',
+            title: 'ตรวจเยี่ยม ก',
+          },
+          {
+            date: '2027-03-10',
+            time: '00:00–06:00',
+            title: 'เวรดึกกะแรก',
+          },
+          {
+            date: '2027-03-10',
+            time: '08:15',
+            title: 'รับเวรเช้า',
+          },
+          {
+            date: '2027-03-10',
+            time: '00:00',
+            title: 'ซ่อมบำรุงระบบ',
+          },
+          {
+            date: '2027-03-10',
+            time: '',
+            title: 'กิจกรรมชุมชน',
+          },
+        ],
+        leaves: [
+          {
+            date: '2027-03-10',
+            name: 'สมชาย',
+            type: 'ลาพักผ่อน',
+            range: '10–11 มี.ค. 2570',
+            period: '',
+          },
+          {
+            date: '2027-03-10',
+            name: 'สมหญิง',
+            type: 'ลากิจ',
+            range: '',
+            period: 'ครึ่งวันเช้า',
+          },
+        ],
+      });
+
+      await ui.loadMonth(sampleMonth);
+
+      const rendered = document.getElementById('viewList').innerHTML;
+
+      if (!rendered.includes('data-date-badge="true"')) {
+        orderFailures.push('day header must include visual date badge (data-date-badge="true")');
+      }
+      if (!rendered.includes('วันพุธ · 10 มี.ค. 2570')) {
+        orderFailures.push('day header must include full Thai weekday/date label');
+      }
+      if (!rendered.includes('8 งาน') || !rendered.includes('2 ลา') || !rendered.includes('1 วันเกิด')) {
+        orderFailures.push('day header must display summary counts (8 งาน, 2 ลา, 1 วันเกิด); html=' + rendered.slice(0, 400));
+      }
+
+      const leaveGroups = [...rendered.matchAll(/data-entry-type="leaves-group"/g)];
+      if (leaveGroups.length !== 1) {
+        orderFailures.push('same-day Approved Leaves must group into a single block; found=' + leaveGroups.length);
+      }
+
+      const birthdayBanners = [...rendered.matchAll(/data-entry-type="birthday"/g)];
+      if (birthdayBanners.length !== 1) {
+        orderFailures.push('staff birthday must render as a compact birthday banner; found=' + birthdayBanners.length);
+      }
+
+      const expectedSequence = [
+        'เวรดึกกะแรก',
+        'รับเวรเช้า',
+        'ตรวจเยี่ยม ก',
+        'ตรวจเยี่ยม ข',
+        'ประชุมบ่าย',
+        'กิจกรรมชุมชน',
+        'ซ่อมบำรุงระบบ',
+        'อบรมระบบ',
+        'data-entry-type="leaves-group"',
+        'สมชาย',
+        'สมหญิง',
+        'data-entry-type="birthday"',
+        '🎂 วันเกิด มานี ใจดี',
+      ];
+
+      let lastIndex = -1;
+      expectedSequence.forEach(token => {
+        const idx = rendered.indexOf(token);
+        if (idx === -1) {
+          orderFailures.push('missing expected token in day render: ' + token);
+        } else if (idx <= lastIndex) {
+          orderFailures.push('out-of-order token "' + token + '" (index=' + idx + ', prev=' + lastIndex + ')');
+        } else {
+          lastIndex = idx;
+        }
+      });
+    } finally {
+      context.liff.isLoggedIn = originalIsLoggedIn;
+      context.liff.getAccessToken = originalGetAccessToken;
+      resetScheduleState();
+    }
+
+    assert(
+      orderFailures.length === 0,
+      'SCHED-UI-17A day headers & chronological ordering failed: ' +
+        orderFailures.join('; ')
+    );
+  }
+
+  // --------------------------------------------------------
+  // SCHED-UI-17B:
+  //
+  // In the current month, Today is spotlighted at the top of
+  // the list (including an explicit empty-today status card
+  // when Today has no entries), and earlier days are collapsed
+  // by default behind a toggleable summary bar showing hidden
+  // day and entry counts with muted styling when expanded.
+  // Non-current months render chronologically without collapsing.
+  // --------------------------------------------------------
+  {
+    const spotlightFailures = [];
+    const RealDate = context.Date;
+    const originalIsLoggedIn = context.liff.isLoggedIn;
+    const originalGetAccessToken = context.liff.getAccessToken;
+    const fixedMs = RealDate.parse('2026-12-15T03:00:00Z'); // 2026-12-15 10:00 Asia/Bangkok
+
+    class FixedMidMonthDate extends RealDate {
+      constructor(...args) {
+        if (args.length === 0) super(fixedMs);
+        else super(...args);
+      }
+      static now() {
+        return fixedMs;
+      }
+    }
+
+    context.Date = FixedMidMonthDate;
+    context.liff.isLoggedIn = () => true;
+    context.liff.getAccessToken = () => 'staff-spotlight-token';
+
+    try {
+      // Case 1: Current month with past days, Today, and upcoming day
+      resetScheduleState();
+      ui.state.liffReady = true;
+
+      fetchImpl = async () => okScheduleResponse('2026-12', {
+        full: true,
+        viewer: 'สมหญิง',
+        viewMonths: { back: -12, fwd: 12 },
+        items: [
+          { date: '2026-12-03', time: '09:00', title: 'ประชุมต้นเดือน' },
+          { date: '2026-12-10', time: '10:00', title: 'ตรวจเอกสาร' },
+          { date: '2026-12-15', time: '09:30', title: 'ประชุมวันนี้' },
+          { date: '2026-12-20', time: '14:00', title: 'วางแผนปีหน้า' },
+        ],
+        leaves: [
+          { date: '2026-12-10', name: 'สมชาย', type: 'ลาพักผ่อน', range: '', period: '' },
+        ],
+      });
+
+      await ui.loadMonth('2026-12');
+
+      const viewList = document.getElementById('viewList');
+      let rendered = viewList.innerHTML;
+
+      const todayIdx = rendered.indexOf('id="d-2026-12-15"');
+      const pastToggleIdx = rendered.indexOf('data-past-toggle="true"');
+      const upcomingIdx = rendered.indexOf('id="d-2026-12-20"');
+
+      if (todayIdx === -1 || !rendered.includes('data-day-section="today"')) {
+        spotlightFailures.push('current month must render Today spotlight section (id="d-2026-12-15")');
+      }
+      if (pastToggleIdx === -1) {
+        spotlightFailures.push('current month with earlier days must render past-days toggle bar');
+      }
+      if (todayIdx !== -1 && upcomingIdx !== -1 && todayIdx > upcomingIdx) {
+        spotlightFailures.push('Today spotlight must appear before upcoming days');
+      }
+      if (todayIdx !== -1 && pastToggleIdx !== -1 && todayIdx > pastToggleIdx) {
+        spotlightFailures.push('Today spotlight must appear at the top of the list before the past-days bar');
+      }
+
+      const toggleMatch = rendered.match(/<button[^>]*data-past-toggle="true"[^>]*>[\s\S]*?<\/button>/);
+      const toggleHtml = toggleMatch ? toggleMatch[0] : '';
+      if (!toggleHtml.includes('aria-expanded="false"')) {
+        spotlightFailures.push('past-days toggle must default to aria-expanded="false"');
+      }
+      if (!toggleHtml.includes('2 วัน') || !toggleHtml.includes('3 รายการ')) {
+        spotlightFailures.push('past-days toggle must display hidden day and entry counts (2 วัน, 3 รายการ); got=' + toggleHtml);
+      }
+
+      const collapsedPanelMatch = rendered.match(/<div[^>]*id="pastDaysPanel"[^>]*>/);
+      const collapsedPanelTag = collapsedPanelMatch ? collapsedPanelMatch[0] : '';
+      if (!collapsedPanelTag || !collapsedPanelTag.includes('hidden')) {
+        spotlightFailures.push('pastDaysPanel must be hidden by default when collapsed');
+      }
+
+      // Click past-days toggle to expand
+      if (typeof viewList.listeners.click !== 'function') {
+        spotlightFailures.push('viewList must attach a click listener for past-days toggling');
+      } else {
+        const fakePastBtn = {
+          dataset: { pastToggle: 'true' },
+          closest(selector) {
+            return selector === '[data-past-toggle]' ? fakePastBtn : null;
+          },
+        };
+        viewList.listeners.click({ target: fakePastBtn });
+        rendered = viewList.innerHTML;
+
+        const expandedToggleMatch = rendered.match(/<button[^>]*data-past-toggle="true"[^>]*>[\s\S]*?<\/button>/);
+        const expandedToggleHtml = expandedToggleMatch ? expandedToggleMatch[0] : '';
+        if (!expandedToggleHtml.includes('aria-expanded="true"')) {
+          spotlightFailures.push('clicking past-days toggle must set aria-expanded="true"');
+        }
+
+        const expandedPanelMatch = rendered.match(/<div[^>]*id="pastDaysPanel"[^>]*>/);
+        const expandedPanelTag = expandedPanelMatch ? expandedPanelMatch[0] : '';
+        if (!expandedPanelTag || /\bhidden\b/.test(expandedPanelTag)) {
+          spotlightFailures.push('clicking past-days toggle must reveal pastDaysPanel; tag=' + expandedPanelTag);
+        }
+
+        if (!rendered.includes('data-day-section="past"') || !rendered.includes('ประชุมต้นเดือน')) {
+          spotlightFailures.push('expanded pastDaysPanel must render past-day sections with muted styling');
+        }
+        const pastSectionMatch = rendered.match(/<section[^>]*data-day-section="past"[^>]*>/);
+        const pastSectionTag = pastSectionMatch ? pastSectionMatch[0] : '';
+        if (!pastSectionTag.includes('opacity-')) {
+          spotlightFailures.push('expanded past-day section must apply muted visual styling (opacity-*); tag=' + pastSectionTag);
+        }
+
+        // Click again to collapse
+        viewList.listeners.click({ target: fakePastBtn });
+        rendered = viewList.innerHTML;
+        const recollapsedMatch = rendered.match(/<div[^>]*id="pastDaysPanel"[^>]*>/);
+        if (!recollapsedMatch || !recollapsedMatch[0].includes('hidden')) {
+          spotlightFailures.push('clicking past-days toggle a second time must collapse pastDaysPanel');
+        }
+      }
+
+      // Case 2: Current month when Today has NO entries -> explicit empty-today status card shown
+      resetScheduleState();
+      ui.state.liffReady = true;
+      fetchImpl = async () => okScheduleResponse('2026-12', {
+        full: false,
+        viewMonths: { back: -1, fwd: 6 },
+        items: [
+          { date: '2026-12-20', time: '14:00', title: 'วางแผนปีหน้า' },
+        ],
+      });
+      await ui.loadMonth('2026-12');
+      rendered = viewList.innerHTML;
+
+      if (!rendered.includes('id="d-2026-12-15"') || !rendered.includes('data-day-section="today"')) {
+        spotlightFailures.push('empty Today in current month must still render Today spotlight section');
+      }
+      if (!rendered.includes('data-empty-today="true"') || !rendered.includes('วันนี้ไม่มีงาน')) {
+        spotlightFailures.push('empty Today must display explicit empty-today status card');
+      }
+
+      // Case 2b: Current month with ZERO entries in the entire month -> still shows empty Today card
+      resetScheduleState();
+      fetchImpl = async () => okScheduleResponse('2026-12', {
+        full: false,
+        viewMonths: { back: -1, fwd: 6 },
+        items: [],
+      });
+      await ui.loadMonth('2026-12');
+      rendered = viewList.innerHTML;
+      if (!rendered.includes('data-empty-today="true"')) {
+        spotlightFailures.push('empty current month must still show explicit empty-today status card');
+      }
+
+      // Case 3: Non-current past month -> no Today spotlight, no collapsed past-days drawer
+      resetScheduleState();
+      fetchImpl = async () => okScheduleResponse('2026-11', {
+        full: false,
+        viewMonths: { back: -1, fwd: 6 },
+        items: [
+          { date: '2026-11-05', time: '09:00', title: 'งานพฤศจิกายน 1' },
+          { date: '2026-11-20', time: '10:00', title: 'งานพฤศจิกายน 2' },
+        ],
+      });
+      await ui.loadMonth('2026-11');
+      rendered = viewList.innerHTML;
+
+      if (rendered.includes('data-day-section="today"') || rendered.includes('data-empty-today="true"')) {
+        spotlightFailures.push('non-current month must not render Today spotlight or empty-today card');
+      }
+      if (rendered.includes('data-past-toggle="true"')) {
+        spotlightFailures.push('non-current month must not collapse days behind past-days toggle');
+      }
+      if (rendered.indexOf('งานพฤศจิกายน 1') === -1 || rendered.indexOf('งานพฤศจิกายน 1') > rendered.indexOf('งานพฤศจิกายน 2')) {
+        spotlightFailures.push('non-current month must render days in ascending chronological order');
+      }
+    } finally {
+      context.Date = RealDate;
+      context.liff.isLoggedIn = originalIsLoggedIn;
+      context.liff.getAccessToken = originalGetAccessToken;
+      resetScheduleState();
+    }
+
+    assert(
+      spotlightFailures.length === 0,
+      'SCHED-UI-17B Today spotlight & collapsed past days failed: ' +
+        spotlightFailures.join('; ')
+    );
+  }
+
+  // --------------------------------------------------------
+  // SCHED-UI-17C:
+  //
+  // Redesigned Scheduled Task cards render time vs all-day
+  // badges, multi-day range pills, location cues, compact
+  // assignee chips (highlighting viewer in brand accent and
+  // on-leave assignees in amber), prominent Assignee-Leave
+  // Conflict banners, and inline expandable accordions
+  // (aria-expanded) shown only when details or notes exist.
+  // --------------------------------------------------------
+  {
+    const cardFailures = [];
+    const sampleMonth = '2027-04';
+    const originalIsLoggedIn = context.liff.isLoggedIn;
+    const originalGetAccessToken = context.liff.getAccessToken;
+    context.liff.isLoggedIn = () => true;
+    context.liff.getAccessToken = () => 'staff-card-token';
+
+    try {
+      resetScheduleState();
+      ui.state.liffReady = true;
+
+      fetchImpl = async () => okScheduleResponse(sampleMonth, {
+        full: true,
+        viewer: 'สมหญิง',
+        viewMonths: { back: -12, fwd: 12 },
+        items: [
+          {
+            date: '2027-04-12',
+            time: '09:00–11:30',
+            title: 'ประชุมคณะกรรมการจังหวัด',
+            range: '12–14 เม.ย. 2570',
+            location: 'ห้องประชุมใหญ่',
+            assignees: 'สมหญิง, สมชาย, มานี',
+            assigneesOnLeave: ['สมชาย'],
+            details: 'เตรียมสไลด์สรุปไตรมาส',
+            notes: 'นำโน้ตบุ๊กมาด้วย',
+          },
+          {
+            date: '2027-04-12',
+            time: '13:00',
+            title: 'ตรวจเยี่ยมคลินิก',
+            location: 'รพ.สต.บ้านกลาง',
+            assignees: 'สมหญิง, สุดา',
+            assigneesOnLeave: ['สมหญิง'],
+            notes: 'แจ้งหัวหน้าแล้ว',
+          },
+          {
+            date: '2027-04-12',
+            time: 'ทั้งวัน',
+            title: 'งานเอกสารประจำวัน',
+            assignees: 'สมหญิง',
+          },
+        ],
+        leaves: [
+          { date: '2027-04-12', name: 'สมชาย', type: 'ลาพักผ่อน', range: '', period: '' },
+          { date: '2027-04-12', name: 'สมหญิง', type: 'ลากิจ', range: '', period: 'ครึ่งวันบ่าย' },
+        ],
+      });
+
+      await ui.loadMonth(sampleMonth);
+
+      const viewList = document.getElementById('viewList');
+      let rendered = viewList.innerHTML;
+
+      if (!rendered.includes('data-time-badge="timed"') || !rendered.includes('09:00–11:30')) {
+        cardFailures.push('Timed Task must display timed badge with clock time');
+      }
+      if (!rendered.includes('data-time-badge="all-day"') || !rendered.includes('ทั้งวัน')) {
+        cardFailures.push('all-day Scheduled Task must display all-day badge');
+      }
+      if (!rendered.includes('data-multiday-pill="true"') || !rendered.includes('ต่อเนื่อง · 12–14 เม.ย. 2570')) {
+        cardFailures.push('multi-day task must display distinct multi-day pill ("ต่อเนื่อง · ...")');
+      }
+      const multidayPills = [...rendered.matchAll(/data-multiday-pill="true"/g)];
+      if (multidayPills.length !== 1) {
+        cardFailures.push('only tasks with range should render multi-day pill; found=' + multidayPills.length);
+      }
+      if (!rendered.includes('ห้องประชุมใหญ่')) {
+        cardFailures.push('task card must render location details');
+      }
+
+      // Assignee chips: viewer highlighted in brand accent, on-leave in amber, member neutral
+      if (!rendered.includes('data-assignee-chip="self"')) {
+        cardFailures.push('viewer assignee chip must be highlighted with data-assignee-chip="self"');
+      }
+      if (!rendered.includes('data-assignee-chip="on-leave"')) {
+        cardFailures.push('on-leave assignee chip must be highlighted with data-assignee-chip="on-leave"');
+      }
+      if (!rendered.includes('data-assignee-chip="member"')) {
+        cardFailures.push('other teammates must render neutral assignee chips');
+      }
+      if (!rendered.includes('data-assignee-self="true"')) {
+        cardFailures.push('viewer assignee chip must carry data-assignee-self="true"');
+      }
+
+      // Assignee-Leave Conflict banners (2 tasks have conflicts, 3rd does not)
+      const conflictBanners = [...rendered.matchAll(/data-conflict-banner="true"/g)];
+      if (conflictBanners.length !== 2) {
+        cardFailures.push('expected 2 Assignee-Leave Conflict warning banners; found=' + conflictBanners.length);
+      }
+
+      // Inline accordions: only on the 2 cards with details or notes (NOT on the 3rd card)
+      const accordionButtons = [
+        ...rendered.matchAll(/<button\b[^>]*data-accordion-toggle="([^"]+)"[^>]*>[\s\S]*?<\/button>/g),
+      ];
+      if (accordionButtons.length !== 2) {
+        cardFailures.push('inline accordion must appear only on cards with details or notes (expected 2); found=' + accordionButtons.length);
+      } else {
+        accordionButtons.forEach((match, idx) => {
+          const btnHtml = match[0];
+          const key = match[1];
+          if (!btnHtml.includes('type="button"')) {
+            cardFailures.push('accordion toggle #' + idx + ' must be a native type="button" for keyboard access');
+          }
+          if (!btnHtml.includes('aria-expanded="false"')) {
+            cardFailures.push('accordion toggle #' + idx + ' must start collapsed (aria-expanded="false")');
+          }
+          if (!btnHtml.includes('aria-controls="acc-panel-' + key + '"')) {
+            cardFailures.push('accordion toggle #' + idx + ' must link aria-controls to its panel id');
+          }
+          if (!btnHtml.includes('min-h-11')) {
+            cardFailures.push('accordion toggle #' + idx + ' must meet 44px touch target (min-h-11)');
+          }
+        });
+
+        const firstKey = accordionButtons[0][1];
+        const secondKey = accordionButtons[1][1];
+        const firstPanelCollapsed = rendered.match(new RegExp('<div[^>]*data-accordion-panel="' + firstKey + '"[^>]*>'));
+        if (!firstPanelCollapsed || !firstPanelCollapsed[0].includes('hidden')) {
+          cardFailures.push('details/notes accordion panel must be hidden by default');
+        }
+
+        // Track focus restoration on the toggled accordion button
+        const focusTarget = document.getElementById('acc-btn-' + firstKey);
+        let focusCalls = 0;
+        const originalFocus = focusTarget.focus;
+        focusTarget.focus = () => { focusCalls += 1; };
+
+        // Toggle first accordion open via delegated click
+        const fakeAccBtn = {
+          dataset: { accordionToggle: firstKey },
+          closest(selector) {
+            return selector === '[data-accordion-toggle]' ? fakeAccBtn : null;
+          },
+        };
+        viewList.listeners.click({ target: fakeAccBtn });
+        focusTarget.focus = originalFocus;
+        rendered = viewList.innerHTML;
+
+        if (focusCalls !== 1) {
+          cardFailures.push('toggling accordion must restore keyboard focus to the toggled button');
+        }
+
+        const openedBtnMatch = rendered.match(new RegExp('<button\\b[^>]*data-accordion-toggle="' + firstKey + '"[^>]*>'));
+        const otherBtnMatch = rendered.match(new RegExp('<button\\b[^>]*data-accordion-toggle="' + secondKey + '"[^>]*>'));
+        const openedPanelMatch = rendered.match(new RegExp('<div[^>]*data-accordion-panel="' + firstKey + '"[^>]*>'));
+        if (!openedBtnMatch || !openedBtnMatch[0].includes('aria-expanded="true"')) {
+          cardFailures.push('clicking accordion toggle must set aria-expanded="true"');
+        }
+        if (!otherBtnMatch || !otherBtnMatch[0].includes('aria-expanded="false"')) {
+          cardFailures.push('opening one accordion must leave sibling accordions collapsed');
+        }
+        if (!openedPanelMatch || /\bhidden\b/.test(openedPanelMatch[0])) {
+          cardFailures.push('opening accordion must reveal its details/notes panel');
+        }
+        if (!rendered.includes('เตรียมสไลด์สรุปไตรมาส') || !rendered.includes('นำโน้ตบุ๊กมาด้วย')) {
+          cardFailures.push('expanded accordion panel must contain both details and notes');
+        }
+
+        // Toggle first accordion closed again
+        viewList.listeners.click({ target: fakeAccBtn });
+        rendered = viewList.innerHTML;
+        const closedBtnMatch = rendered.match(new RegExp('<button\\b[^>]*data-accordion-toggle="' + firstKey + '"[^>]*>'));
+        const closedPanelMatch = rendered.match(new RegExp('<div[^>]*data-accordion-panel="' + firstKey + '"[^>]*>'));
+        if (!closedBtnMatch || !closedBtnMatch[0].includes('aria-expanded="false"')) {
+          cardFailures.push('clicking open accordion toggle again must reset aria-expanded="false"');
+        }
+        if (!closedPanelMatch || !closedPanelMatch[0].includes('hidden')) {
+          cardFailures.push('closing accordion must hide its panel again');
+        }
+      }
+    } finally {
+      context.liff.isLoggedIn = originalIsLoggedIn;
+      context.liff.getAccessToken = originalGetAccessToken;
+      resetScheduleState();
+    }
+
+    assert(
+      cardFailures.length === 0,
+      'SCHED-UI-17C task cards, assignee chips, conflict banner & accordion failed: ' +
+        cardFailures.join('; ')
+    );
+  }
+
+  // --------------------------------------------------------
+  // SCHED-UI-17D:
+  //
+  // Public View redaction: Approved Leaves, staff birthdays,
+  // assignee chips, Assignee-Leave Conflicts, and details/notes
+  // accordions must never render in Public View.
+  // --------------------------------------------------------
+  {
+    const publicFailures = [];
+    const sampleMonth = '2027-04';
+    resetScheduleState();
+
+    fetchImpl = async () => okScheduleResponse(sampleMonth, {
+      full: false,
+      viewMonths: { back: -1, fwd: 6 },
+      items: [
+        {
+          date: '2027-04-15',
+          time: '10:00',
+          title: 'กิจกรรมสาธารณะ',
+          range: '15–16 เม.ย. 2570',
+          location: 'ลานอเนกประสงค์',
+          assignees: 'สมชาย, สมหญิง',
+          assigneesOnLeave: ['สมชาย'],
+          details: 'ข้อมูลภายในลับ',
+          notes: 'หมายเหตุภายในลับ',
+        },
+        {
+          date: '2027-04-15',
+          time: 'ทั้งวัน',
+          title: '🎂 วันเกิด สมชาย ใจดี',
+          details: 'สุขสันต์วันเกิด! 🎉',
+          isBirthday: true,
+        },
+      ],
+      leaves: [
+        {
+          date: '2027-04-15',
+          name: 'สมชาย',
+          type: 'ลาพักผ่อน',
+          range: '',
+          period: '',
+        },
+      ],
+    });
+
+    await ui.loadMonth(sampleMonth);
+
+    const rendered = document.getElementById('viewList').innerHTML;
+
+    if (!rendered.includes('กิจกรรมสาธารณะ') || !rendered.includes('10:00') || !rendered.includes('ต่อเนื่อง · 15–16 เม.ย. 2570') || !rendered.includes('ลานอเนกประสงค์')) {
+      publicFailures.push('Public View must render public task fields (time, title, multi-day range, location)');
+    }
+    if (!rendered.includes('1 งาน')) {
+      publicFailures.push('Public View day header must count only public tasks (1 งาน)');
+    }
+
+    const forbiddenInPublic = [
+      'data-entry-type="leaves-group"',
+      'data-entry-type="birthday"',
+      'data-assignee-list="true"',
+      'data-conflict-banner="true"',
+      'data-accordion-toggle=',
+      'สมชาย',
+      'สมหญิง',
+      'ลาพักผ่อน',
+      'ข้อมูลภายในลับ',
+      'หมายเหตุภายในลับ',
+      'วันเกิด',
+    ];
+    forbiddenInPublic.forEach(token => {
+      if (rendered.includes(token)) {
+        publicFailures.push('Public View must redact internal staff token: ' + token);
+      }
+    });
+
+    resetScheduleState();
+
+    assert(
+      publicFailures.length === 0,
+      'SCHED-UI-17D Public View redaction failed: ' +
+        publicFailures.join('; ')
+    );
+  }
 
   console.log(
     'PASS testScheduleRuntimeReliability'
