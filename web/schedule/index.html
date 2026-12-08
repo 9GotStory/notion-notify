@@ -507,7 +507,8 @@
 
   // สถานะปุ่มนำทาง: ปิดทุกปุ่มระหว่างโหลด (กันกดซ้อน — กดเลือกเดือนใหม่ระหว่างโหลดเดิม
   // แล้ว response ช้าของเดือนเก่ามาทับ render ทีหลังได้) และปิดปุ่มที่ชนขอบเขตเดือนอยู่แล้ว
-  function updateNavState(loading) {
+  function updateNavState(readPending) {
+    const loading = !!readPending;
     const bounds = viewBounds();
     const atOldest = monthDiff(todayMonth(), state.month) <= bounds.back;
     const atNewest = monthDiff(todayMonth(), state.month) >= bounds.fwd;
@@ -1312,6 +1313,7 @@
 
   function rejectStaffAccess_(token, code) {
     if (code === 'UNAUTHORIZED') state.deadToken = token;
+    if (state.full && loadingMonth?.token === token) loadingMonth = null;
     clearStaffCache_();
     downgradeToPublic_(staffIssue_(code));
   }
@@ -1334,7 +1336,7 @@
     updateModeBadge(publicData || { full: false });
     if (publicData) {
       renderMonth(publicData);
-      updateNavState(!!loadingMonth);
+      updateNavState(loadingMonth);
     } else if (!loadingMonth) {
       loadPublicFallback_(state.month);
     }
@@ -1900,7 +1902,8 @@
     const interimFocus = document.activeElement;
     await pending;
     if (hadFocus && document.activeElement === interimFocus && !state.full && !state.enriching) {
-      focusStaffRecovery_();
+      if (!this.disabled && this.getClientRects().length) this.focus({ preventScroll: true });
+      else focusStaffRecovery_();
     }
   });
   $('btnLogin').addEventListener('click', function () {

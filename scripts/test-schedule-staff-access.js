@@ -94,7 +94,7 @@ async page => {
     const paused = pausedReads.get(key);
     if (paused) {
       pausedReads.delete(key);
-      await paused;
+      authCode = (await paused) ?? authCode;
     }
     const full = !!assignee && authCode === '';
     if (!full && request.month === '2026-10') {
@@ -167,6 +167,12 @@ async page => {
     throw new Error('A completed staff check must move keyboard focus to registration when the reconnect button disappears');
   }
   await publicTask.waitFor();
+
+  await retry.press('Enter');
+  await register.waitFor();
+  if (!await retry.evaluate(button => button === document.activeElement)) {
+    throw new Error('A retry that still requires registration must return focus to the retry button');
+  }
 
   authorization = 'LINE_UNAVAILABLE';
   await retry.press('Enter');
@@ -285,11 +291,13 @@ async page => {
   await setLineToken('');
   await signIn.waitFor();
   await publicTask.waitFor();
+  const pendingDenial = pauseMonth('2027-01', replacementToken);
   const returningSession = page.waitForRequest(request => request.url() === api &&
     request.postDataJSON().month === '2026-12' && request.postDataJSON().accessToken === replacementToken);
   await setLineToken(replacementToken, 'pageshow');
   await returningSession;
   await page.getByText(replacementName, { exact: true }).first().waitFor();
+  await pendingDenial.requested;
 
   // An old Staff View month read and a superseded staff check must not hold
   // up the public projection or authorization for the newest credential.
@@ -298,6 +306,15 @@ async page => {
   await page.getByRole('button', { name: 'ธันวาคม 2569' }).click();
   await page.getByRole('button', { name: 'กุมภาพันธ์ 2570', exact: true }).click();
   await oldMonth.requested;
+
+  try {
+    pendingDenial.release('UNAUTHORIZED');
+    await signIn.waitFor();
+    await agenda.getByRole('heading', { name: 'งานเดือนกุมภาพันธ์' }).waitFor();
+  } catch (error) {
+    oldMonth.release();
+    throw error;
+  }
 
   const intermediate = pauseMonth(february, token);
   try {
