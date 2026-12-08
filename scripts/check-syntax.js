@@ -639,7 +639,7 @@ function checkScheduleUxContracts() {
     'function renderMiniCalendar(byDate, leavesByDate, dates)',
     'data-mini-cal-toggle="true"',
     'data-mini-cal-legend="true"',
-    "e.target.closest('[data-mini-cal-toggle]')",
+    "$('btnMiniCalToggle').addEventListener('click'",
     "e.target.closest('[data-select-date]')",
     "e.target.closest('[data-clear-selected-date]')",
     "e.target.closest('[data-clear-filters]')",
