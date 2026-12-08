@@ -25,9 +25,27 @@ async page => {
   const token = 'synthetic-staff-session';
   const replacementToken = 'synthetic-replacement-session';
   const replacementName = 'นิด ทดสอบ';
-  let replacementCheck;
+  const latestToken = 'synthetic-latest-session';
+  const latestName = 'สม ทดสอบ';
+  const pausedReads = new Map();
   const signIn = page.getByRole('button', { name: 'เข้าสู่ระบบ LINE' });
   const retry = page.getByRole('button', { name: 'ตรวจสิทธิ์อีกครั้ง' });
+
+  function pauseMonth(month, accessToken) {
+    let release;
+    pausedReads.set(month + ':' + accessToken, new Promise(resolve => { release = resolve; }));
+    const matches = request => request.url() === api &&
+      request.postDataJSON().month === month && request.postDataJSON().accessToken === accessToken;
+    return { release, matches, requested: page.waitForRequest(matches) };
+  }
+
+  function setLineToken(value, eventName = 'focus') {
+    return page.evaluate(({ value, eventName }) => {
+      window.syntheticAccessToken = value;
+      window.dispatchEvent(new Event(eventName));
+    }, { value, eventName });
+  }
+
   page.setDefaultTimeout(5000);
   await page.clock.setFixedTime(new Date('2026-12-08T03:00:00Z'));
   await page.setViewportSize({ width: 390, height: 680 });
@@ -62,10 +80,8 @@ async page => {
   await page.route(api, async route => {
     const request = route.request().postDataJSON();
     requests.push(request);
-    const replacement = request.accessToken === replacementToken;
-    const hasStaffCredential = replacement || request.accessToken === token;
-    const assignee = replacement ? replacementName : staffName;
-    let authCode = hasStaffCredential ? authorization : '';
+    const assignee = { [token]: staffName, [replacementToken]: replacementName, [latestToken]: latestName }[request.accessToken];
+    let authCode = assignee ? authorization : '';
     if (request.accessToken === token && request.month === '2026-11' && holdNeighbor) {
       holdNeighbor = false;
       authCode = await new Promise(resolve => { releaseNeighbor = resolve; });
@@ -74,18 +90,26 @@ async page => {
       holdCheck = false;
       await new Promise(resolve => { releaseCheck = resolve; });
     }
-    if (replacement && request.month === '2026-12') await replacementCheck;
-    const full = hasStaffCredential && authCode === '';
+    const key = request.month + ':' + request.accessToken;
+    const paused = pausedReads.get(key);
+    if (paused) {
+      pausedReads.delete(key);
+      await paused;
+    }
+    const full = !!assignee && authCode === '';
     if (!full && request.month === '2026-10') {
       return route.fulfill({ json: { ok: false, error: 'ดูได้ย้อนหลัง 1 เดือน และล่วงหน้าไม่เกิน 6 เดือน' } });
     }
+    const monthTask = request.month === '2027-02'
+      ? { ...task, date: request.month + '-08', title: 'งานเดือนกุมภาพันธ์' }
+      : request.month === '2026-12' ? task : null;
     return route.fulfill({ json: {
       ok: true, month: request.month, full, viewMonths: full ? { back: -12, fwd: 12 } : monthBounds,
-      items: request.month === '2026-12' ? [
-        full ? { ...task, assignees: assignee, details: replacement ? 'ข้อมูลของเซสชันใหม่' : staffDetails } : task,
-        ...(full ? [{ date, title: 'วันเกิดทดสอบ', isBirthday: true }] : []),
+      items: monthTask ? [
+        full ? { ...monthTask, assignees: assignee, details: assignee === staffName ? staffDetails : 'ข้อมูลของเซสชันใหม่' } : monthTask,
+        ...(full ? [{ date: monthTask.date, title: 'วันเกิดทดสอบ', isBirthday: true }] : []),
       ] : [],
-      leaves: full && request.month === '2026-12' ? [{ date, name: assignee, type: 'ลาพักผ่อน' }] : [],
+      leaves: full && monthTask ? [{ date: monthTask.date, name: assignee, type: 'ลาพักผ่อน' }] : [],
       ...(authCode ? { authCode } : {}),
     } });
   });
@@ -145,8 +169,11 @@ async page => {
   await publicTask.waitFor();
 
   authorization = 'LINE_UNAVAILABLE';
-  await retry.click();
+  await retry.press('Enter');
   await guidance.filter({ hasText: /ตรวจสิทธิ์เจ้าหน้าที่ไม่สำเร็จ/ }).waitFor();
+  if (!await retry.evaluate(button => button === document.activeElement)) {
+    throw new Error('A failed staff retry must return keyboard focus to the retry button');
+  }
   await publicTask.waitFor();
 
   authorization = '';
@@ -237,23 +264,17 @@ async page => {
   await page.evaluate(() => window.finishSyntheticInit());
   await page.getByText(staffName, { exact: true }).first().waitFor();
 
-  let finishReplacement;
-  replacementCheck = new Promise(resolve => { finishReplacement = resolve; });
-  const requestReplacement = page.waitForRequest(request => request.url() === api &&
-    request.postDataJSON().month === '2026-12' && request.postDataJSON().accessToken === replacementToken);
+  const replacement = pauseMonth('2026-12', replacementToken);
   try {
-    await page.evaluate(value => {
-      window.syntheticAccessToken = value;
-      window.dispatchEvent(new Event('focus'));
-    }, replacementToken);
-    await requestReplacement;
+    await setLineToken(replacementToken);
+    await replacement.requested;
     await badge.getByText('กำลังตรวจสิทธิ์…', { exact: true }).waitFor();
     await publicTask.waitFor();
     if (await staffOnly.count() || await week.getByRole('button', { name: /มีวันลา/ }).count() || await signIn.isVisible()) {
       throw new Error('A replacement credential must keep the public agenda visible without old staff data or an expired-session prompt');
     }
   } finally {
-    finishReplacement();
+    replacement.release();
   }
   await badge.getByText('เจ้าหน้าที่', { exact: true }).waitFor();
   await page.getByText(replacementName, { exact: true }).first().waitFor();
@@ -261,20 +282,71 @@ async page => {
     throw new Error('Rechecking a replacement credential must not restore the prior session or sign the reader out');
   }
 
-  await page.evaluate(() => {
-    window.syntheticAccessToken = '';
-    window.dispatchEvent(new Event('focus'));
-  });
+  await setLineToken('');
   await signIn.waitFor();
   await publicTask.waitFor();
   const returningSession = page.waitForRequest(request => request.url() === api &&
     request.postDataJSON().month === '2026-12' && request.postDataJSON().accessToken === replacementToken);
-  await page.evaluate(value => {
-    window.syntheticAccessToken = value;
-    window.dispatchEvent(new Event('pageshow'));
-  }, replacementToken);
+  await setLineToken(replacementToken, 'pageshow');
   await returningSession;
   await page.getByText(replacementName, { exact: true }).first().waitFor();
+
+  // An old Staff View month read and a superseded staff check must not hold
+  // up the public projection or authorization for the newest credential.
+  const february = '2027-02';
+  const oldMonth = pauseMonth(february, replacementToken);
+  await page.getByRole('button', { name: 'ธันวาคม 2569' }).click();
+  await page.getByRole('button', { name: 'กุมภาพันธ์ 2570', exact: true }).click();
+  await oldMonth.requested;
+
+  const intermediate = pauseMonth(february, token);
+  try {
+    await setLineToken(token);
+    await intermediate.requested;
+    await agenda.getByRole('heading', { name: 'งานเดือนกุมภาพันธ์' }).waitFor();
+    await badge.getByText('กำลังตรวจสิทธิ์…', { exact: true }).waitFor();
+
+    const latest = pauseMonth(february, latestToken);
+    try {
+      await setLineToken(latestToken, 'pageshow');
+      await latest.requested;
+      const staleResponses = [oldMonth, intermediate].map(read =>
+        page.waitForResponse(response => read.matches(response.request())));
+      oldMonth.release();
+      intermediate.release();
+      for (const response of await Promise.all(staleResponses)) await response.finished();
+      await badge.getByText('กำลังตรวจสิทธิ์…', { exact: true }).waitFor();
+      if (await staffOnly.count() || await page.getByText(replacementName, { exact: true }).count() ||
+          await week.getByRole('button', { name: /มีวันลา/ }).count()) {
+        throw new Error('A superseded session must not replace the visible public projection');
+      }
+    } finally {
+      latest.release();
+    }
+    await badge.getByText('เจ้าหน้าที่', { exact: true }).waitFor();
+    await page.getByText(latestName, { exact: true }).first().waitFor();
+  } finally {
+    oldMonth.release();
+    intermediate.release();
+  }
+
+  // A recovery action can disappear while the public agenda is loading.
+  await setLineToken('');
+  await signIn.waitFor();
+  const publicRead = pauseMonth('2027-04', undefined);
+  await page.getByRole('button', { name: 'กุมภาพันธ์ 2570' }).click();
+  await page.getByRole('button', { name: 'เมษายน 2570', exact: true }).click();
+  await publicRead.requested;
+  try {
+    await signIn.focus();
+    await setLineToken(latestToken);
+    if (!await page.getByRole('main').evaluate(main => main === document.activeElement)) {
+      throw new Error('The schedule region must retain focus when recovery disappears before the agenda is ready');
+    }
+  } finally {
+    publicRead.release();
+  }
+  await badge.getByText('เจ้าหน้าที่', { exact: true }).waitFor();
 
   return 'PASS Public View during SDK setup, staff access checks, keyboard recovery, credential rotation and late responses';
 }

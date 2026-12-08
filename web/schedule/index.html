@@ -110,7 +110,7 @@
 
     <aside id="miniCal" class="hidden ui-card p-2" aria-label="ปฏิทินเดือน"></aside>
 
-    <main id="scheduleMain" class="schedule-main">
+    <main id="scheduleMain" class="schedule-main" tabindex="-1">
       <section id="viewList" tabindex="-1" aria-label="รายการตารางงาน"></section>
 
       <!-- สถานะกำลังโหลด (3 skeleton cards รองรับ prefers-reduced-motion) และผิดพลาด -->
@@ -192,7 +192,8 @@
     currentData: null, // ข้อมูลเดือนล่าสุดที่กำลังแสดง (ใช้ re-render เมื่อสลับพับ/กาง)
   };
   let enrichmentSeq = 0;
-  let loadingMonth = false;
+  let enrichingToken = '';
+  let loadingMonth = null; // The current foreground read, or null when idle.
   let staffCacheVersion = 0;
   let displayedStaffToken = '';
   const staffCredentials = new WeakMap();
@@ -1283,12 +1284,14 @@
     const openInLine = $('openScheduleInLine');
     openInLine.classList.toggle('hidden', !(reconnect || canRetry) || !openInLine.getAttribute('href'));
 
-    if (wasInRecovery && !focused.getClientRects().length) {
-      const destination = ['staffRegister', 'btnRetryStaff', 'btnLogin', 'btnReconnectLine',
-        'openScheduleInLine', 'viewList', 'btnRetry', 'btnMonth'].map($)
-        .find(element => !element.disabled && element.getClientRects().length);
-      destination?.focus({ preventScroll: true });
-    }
+    if (wasInRecovery && !focused.getClientRects().length) focusStaffRecovery_(true);
+  }
+
+  function focusStaffRecovery_(includeAgenda = false) {
+    const targets = ['staffRegister', 'btnRetryStaff', 'btnLogin', 'btnReconnectLine', 'openScheduleInLine'];
+    if (includeAgenda) targets.push('viewList', 'btnRetry', 'scheduleMain');
+    const destination = targets.map($).find(element => !element.disabled && element.getClientRects().length);
+    destination?.focus({ preventScroll: true });
   }
 
   function updateModeBadge(data) {
@@ -1331,7 +1334,7 @@
     updateModeBadge(publicData || { full: false });
     if (publicData) {
       renderMonth(publicData);
-      updateNavState(loadingMonth);
+      updateNavState(!!loadingMonth);
     } else if (!loadingMonth) {
       loadPublicFallback_(state.month);
     }
@@ -1340,17 +1343,32 @@
   function reconcileStaffSession_() {
     const token = currentToken();
     if (!state.full) {
-      if (state.staffIssue !== 'UNAUTHORIZED' || !token) return true;
-      state.staffIssue = '';
+      const supersededCheck = state.enriching && enrichingToken !== token;
+      if (!supersededCheck && (state.staffIssue !== 'UNAUTHORIZED' || !token)) return true;
+      if (supersededCheck) {
+        cancelStaffCheck_();
+        clearStaffCache_();
+      }
+      state.staffIssue = token ? '' : 'UNAUTHORIZED';
       syncModeBadge_();
       resumeStaffCheck_();
       return false;
     }
     if (!displayedStaffToken || displayedStaffToken === token) return true;
+    // An old foreground staff read must not keep the public recovery waiting.
+    if (loadingMonth?.token) loadingMonth = null;
     clearStaffCache_();
     downgradeToPublic_(token ? '' : 'UNAUTHORIZED');
     resumeStaffCheck_();
     return false;
+  }
+
+  function cancelStaffCheck_() {
+    if (!state.enriching) return;
+    enrichmentSeq += 1;
+    state.enriching = false;
+    enrichingToken = '';
+    if (state.staffIssue === 'CHECK_SLOW') state.staffIssue = '';
   }
 
   function resumeStaffCheck_() {
@@ -1384,6 +1402,7 @@
 
     const seq = ++enrichmentSeq;
     state.enriching = true;
+    enrichingToken = token;
     state.staffIssue = '';
     syncModeBadge_();
     const slowTimer = setTimeout(() => {
@@ -1404,6 +1423,7 @@
 
       if (data.full && !canShowStaffData_(data)) throw staffSessionChanged_();
       state.enriching = false;
+      enrichingToken = '';
       if (!data.full) state.staffIssue = staffIssue_(data.authCode);
       updateModeBadge(data);
       renderMonth(data);
@@ -1421,6 +1441,7 @@
       clearTimeout(slowTimer);
       if (seq === enrichmentSeq && state.enriching) {
         state.enriching = false;
+        enrichingToken = '';
         syncModeBadge_();
         resumeStaffCheck_();
       }
@@ -1512,11 +1533,13 @@
   }
 
   async function loadMonth(month, { selection = '', publicOnly = false, refresh = false } = {}) {
-    loadingMonth = true;
+    const load = { token: '' };
+    loadingMonth = load;
     const resumeEnrichment = state.enriching && !state.full;
     const sessionValid = reconcileStaffSession_();
     const needsRecheck = state.staffIssue === 'UNAVAILABLE' || state.staffIssue === 'UNREGISTERED';
     const token = publicOnly || resumeEnrichment || !sessionValid || needsRecheck ? '' : currentToken();
+    load.token = token;
     if (refresh) delete state.cache[cacheKey(month, token)];
     state.today = todayStr(); // คำนวณใหม่ทุกครั้ง — เปิดค้างข้ามเที่ยงคืนแล้วป้าย "วันนี้"/จุด scroll ต้องตามเวลาจริง
     state.month = month;
@@ -1526,11 +1549,7 @@
     state.expandedCards.clear();
     state.currentData = null;
     syncSearchControls_();
-    if (state.enriching) {
-      enrichmentSeq += 1;
-      state.enriching = false;
-      if (state.staffIssue === 'CHECK_SLOW') state.staffIssue = '';
-    }
+    cancelStaffCheck_();
     toggleMonthPicker(false);
     $('monthLabel').textContent = monthLabel(month);
     syncTodayButton_();
@@ -1538,11 +1557,13 @@
     showStatus('loading');
     try {
       const data = await fetchMonth(month, { token, retryTransient: true });
+      if (loadingMonth !== load) return false;
       if (data.full && !canShowStaffData_(data)) throw staffSessionChanged_();
       updateModeBadge(data);
       renderMonth(data);
       prefetchNeighbors(month);
     } catch (err) {
+      if (loadingMonth !== load) return false;
       if (!publicOnly && (token || !sessionValid)) {
         const liveToken = currentToken();
         const replaced = liveToken && (!sessionValid || token !== liveToken);
@@ -1560,10 +1581,12 @@
       $('errorMessage').textContent = err.message || 'เกิดข้อผิดพลาด';
       showStatus('error');
     } finally {
-      loadingMonth = false;
-      updateNavState(false);
-      syncModeBadge_();
-      resumeStaffCheck_();
+      if (loadingMonth === load) {
+        loadingMonth = null;
+        updateNavState(false);
+        syncModeBadge_();
+        resumeStaffCheck_();
+      }
     }
   }
 
@@ -1604,7 +1627,9 @@
   }
 
   function browseMonth(offset) {
-    return loadMonth(shiftMonth(state.month, offset)).finally(() => $('btnMonth').focus({ preventScroll: true }));
+    return loadMonth(shiftMonth(state.month, offset)).then(current => {
+      if (current !== false) $('btnMonth').focus({ preventScroll: true });
+    });
   }
   $('btnPrev').addEventListener('click', () => browseMonth(-1));
   $('btnNext').addEventListener('click', () => browseMonth(1));
@@ -1619,7 +1644,9 @@
     };
     if (state.month !== targetMonth) {
       state.selectedDate = '';
-      return loadMonth(targetMonth, { selection: 'today' }).then(finishJump);
+      return loadMonth(targetMonth, { selection: 'today' }).then(current => {
+        if (current !== false) finishJump();
+      });
     }
     if (state.selectedDate !== state.today) {
       state.selectedDate = state.today;
@@ -1640,8 +1667,8 @@
     if (!btn) return;
     toggleMonthPicker(false);
     if (btn.dataset.month !== state.month) {
-      return loadMonth(btn.dataset.month).finally(function () {
-        $('btnMonth').focus();
+      return loadMonth(btn.dataset.month).then(current => {
+        if (current !== false) $('btnMonth').focus();
       });
     }
     if (state.selectedDate && state.currentData) {
@@ -1859,14 +1886,22 @@
   window.addEventListener('focus', reconcileStaffSession_);
 
   $('btnReconnectLine').addEventListener('click', () => location.reload());
-  $('btnRetryStaff').addEventListener('click', function () {
+  $('btnRetryStaff').addEventListener('click', async function () {
     if (loadingMonth || state.enriching) return;
-    if (currentToken()) {
-      clearStaffCache_();
-      return enrichCurrentMonth_();
+    if (!currentToken()) {
+      state.staffIssue = 'UNAUTHORIZED';
+      syncModeBadge_();
+      return;
     }
-    state.staffIssue = 'UNAUTHORIZED';
-    syncModeBadge_();
+
+    const hadFocus = document.activeElement === this;
+    clearStaffCache_();
+    const pending = enrichCurrentMonth_();
+    const interimFocus = document.activeElement;
+    await pending;
+    if (hadFocus && document.activeElement === interimFocus && !state.full && !state.enriching) {
+      focusStaffRecovery_();
+    }
   });
   $('btnLogin').addEventListener('click', function () {
     this.disabled = true;
