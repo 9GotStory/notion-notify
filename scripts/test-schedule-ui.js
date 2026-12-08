@@ -198,7 +198,7 @@ async function run() {
 
     document,
 
-    window: {},
+    window: { addEventListener() {} },
 
     location: {
       origin: 'https://example.test',
@@ -282,6 +282,7 @@ async function run() {
   const failures = [];
 
   function resetScheduleState() {
+    ui.state.staffIssue = '';
     ui.state.liffReady = false;
     ui.state.deadToken = '';
     ui.state.cache = {};
@@ -745,43 +746,45 @@ async function run() {
         enrichUiFailures.push('completed enrichment must render Staff View assignee details');
       }
 
-      // Mid-enrichment month switch while authenticated must not flash loginCta.
+      // During an unfinished staff check a newly selected month loads publicly,
+      // then runs its own staff check independently of the earlier month.
       ui.state.full = false;
       ui.state.viewer = '';
       ui.state.cache = {};
       ui.state.month = '2026-12';
-      let releaseOldEnrich = null;
-      let releaseNextMonth = null;
+      let releaseOldEnrich;
+      let releaseNextStaff;
       fetchImpl = async (url, options) => {
         const body = JSON.parse(options.body);
+        if (!body.accessToken) return okScheduleResponse(body.month, {
+          items: [{ date: body.month + '-05', title: 'งานสาธารณะเดือนใหม่' }],
+        });
         return new Promise(resolve => {
-          const resolver = () => resolve(okScheduleResponse(body.month, {
+          const release = () => resolve(okScheduleResponse(body.month, {
             full: true,
             viewer: 'สมหญิง',
             viewMonths: { back: 0, fwd: 0 },
           }));
-          if (body.month === '2026-12') releaseOldEnrich = resolver;
-          else releaseNextMonth = resolver;
+          if (body.month === '2026-12') releaseOldEnrich = release;
+          else releaseNextStaff = release;
         });
       };
 
       const oldEnrichPromise = ui.enrichCurrentMonth_();
-      await Promise.resolve();
-
-      const nextMonthPromise = ui.loadMonth('2027-01');
-      await Promise.resolve();
-
-      if (!loginCta.classList.contains('hidden')) {
-        enrichUiFailures.push('switching months mid-enrichment while authenticated must not flash loginCta');
+      await ui.loadMonth('2027-01');
+      if (!viewList.innerHTML.includes('งานสาธารณะเดือนใหม่') || ui.state.full ||
+          !loginCta.classList.contains('hidden')) {
+        enrichUiFailures.push('month switch must show the new Public View while authorization remains pending');
       }
 
-      if (releaseOldEnrich) releaseOldEnrich();
-      if (releaseNextMonth) releaseNextMonth();
+      releaseOldEnrich();
       await oldEnrichPromise;
-      await nextMonthPromise;
+      if (ui.state.full) enrichUiFailures.push('the earlier month must not promote the new month');
+      releaseNextStaff();
+      await flushAsync();
 
       if (modeBadge.getAttribute('data-mode') !== 'staff' || !loginCta.classList.contains('hidden')) {
-        enrichUiFailures.push('authenticated month switch must land in Staff View with loginCta hidden');
+        enrichUiFailures.push('the new month must promote after its own authorization succeeds');
       }
 
       // Failure path: enrichment failure preserves Public View schedule & reverts badge cleanly.
@@ -1596,6 +1599,45 @@ async function run() {
       'SCHED-REL-P10D2 cache-mode race contract failed: ' +
         cacheRaceFailures.join('; ')
     );
+  }
+
+  // A late denial for an earlier credential cannot supersede a newer session.
+  {
+    const oldGetAccessToken = context.liff.getAccessToken;
+    const oldIsLoggedIn = context.liff.isLoggedIn;
+    resetScheduleState();
+    try {
+      const month = '2026-12';
+      let token = 'old-synthetic-session';
+      let rejectEarlierSession;
+      ui.state.liffReady = true;
+      context.liff.isLoggedIn = () => true;
+      context.liff.getAccessToken = () => token;
+      fetchImpl = async (url, options) => {
+        const body = JSON.parse(options.body);
+        if (body.accessToken === 'old-synthetic-session') {
+          return new Promise(resolve => {
+            rejectEarlierSession = () => resolve(okScheduleResponse(month, { authCode: 'UNAUTHORIZED' }));
+          });
+        }
+        return okScheduleResponse(body.month, { full: true, viewer: 'Fresh synthetic staff', viewMonths: { back: 0, fwd: 0 } });
+      };
+
+      const earlier = ui.fetchMonth(month).catch(() => {});
+      token = 'new-synthetic-session';
+      await ui.loadMonth(month);
+      assert(ui.state.full && ui.state.viewer === 'Fresh synthetic staff', 'the newer credential can enter Staff View');
+      rejectEarlierSession();
+      await earlier;
+      assert(ui.state.full && ui.state.viewer === 'Fresh synthetic staff' && ui.currentToken() === token,
+        'a denial for the old credential cannot revoke the newer Staff View');
+      assert(ui.state.cache[month + '_full'] && !ui.state.deadToken,
+        'the old denial cannot purge the newer cache or rewrite the rejected credential');
+    } finally {
+      context.liff.getAccessToken = oldGetAccessToken;
+      context.liff.isLoggedIn = oldIsLoggedIn;
+      resetScheduleState();
+    }
   }
 
   // --------------------------------------------------------

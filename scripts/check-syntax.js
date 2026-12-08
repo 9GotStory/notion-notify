@@ -523,7 +523,7 @@ function checkScheduleFilterContracts() {
     "names.indexOf(state.viewer) !== -1 || names.indexOf('ทุกคน') !== -1",
     'row.name === state.viewer',
     'function prefetchNeighbors(month)',
-    'monthAllowed(m) && !state.cache[cacheKey(m)]',
+    'if (monthAllowed(m)) fetchMonth(m, { token })',
   ];
   const pageMissing = pageRequired.filter(value => !page.includes(value));
   if (pageMissing.length) {
@@ -579,12 +579,12 @@ function checkSchedulePhase1Contracts() {
   const page = fs.readFileSync(path.join(root, pageFile), 'utf8');
   const required = [
     "timeZone: 'Asia/Bangkok'", // "วันนี้"/เดือนปัจจุบันอิดเวลาไทย ไม่ใช่เวลาเครื่องผู้ใช้
-    'function cacheKey(month)', // cache แยกโหมด มี/ไม่มี token เหมือนฝั่งเซิร์ฟเวอร์
-    "data.authCode === 'UNAUTHORIZED'", // เฉพาะ credential ที่ถูกปฏิเสธจริงจึงจำเป็น deadToken; outage/config/unregistered ต้องไม่ฆ่า token
+    'function cacheKey(month, token = currentToken())', // cache แยกโหมด มี/ไม่มี token เหมือนฝั่งเซิร์ฟเวอร์
+    "code === 'UNAUTHORIZED'", // เฉพาะ credential ที่ถูกปฏิเสธจริงจึงจำเป็น deadToken; outage/config/unregistered ต้องไม่ฆ่า token
     'function currentToken()', // อ่าน token ใหม่จาก liff ทุกคำขอ — ไม่จำตั้งแต่ boot (LIFF token อายุ 12 ชม.)
     'id="btnRefresh"',
     "$('btnRefresh').disabled = loading",
-    'delete state.cache[cacheKey(state.month)]',
+    'if (refresh) delete state.cache[cacheKey(month, token)]',
     // init ช้ากว่า 5 วิ (หน้าเดินต่อแบบสาธารณะไปก่อน) — ปลุกปุ่มล็อกอิน/ป้ายโหมดทันทีที่ init สำเร็จ
     'function wakeLiffReady_()',
   ];
