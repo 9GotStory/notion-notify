@@ -19,11 +19,8 @@
 -->
 <script charset="utf-8" src="../liff-form/sdk.js"></script>
 
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600;700&display=swap" rel="stylesheet">
-
-<!-- Tailwind v4 — คอมไพล์ชุดเดียวกับฟอร์มลา (แก้ธีมที่ web/liff-form/src/styles.css) -->
 <link rel="stylesheet" href="../liff-form/styles.css">
+<link rel="stylesheet" href="../assets/schedule.css">
 
 <script src="../shared/date.js"></script>
 
@@ -36,91 +33,83 @@
   };
 </script>
 </head>
-<body class="font-sans bg-canvas text-slate-900 text-[0.9375rem] leading-relaxed min-h-screen">
-
-<!-- ===== ส่วนหัวแบบกระชับ (สีแบรนด์ #0F6E56) ===== -->
-<header class="bg-brand text-white shadow-sm">
-  <div class="max-w-lg md:max-w-xl lg:max-w-5xl mx-auto px-4 py-2.5 flex flex-wrap items-center justify-between gap-x-2.5 gap-y-2">
-    <div class="flex items-center gap-2.5 min-w-0">
-      <img src="../liff-form/logo.png" alt="ตราสัญลักษณ์สำนักงานสาธารณสุขอำเภอสอง"
-           class="w-[36px] h-[36px] rounded-full bg-white/95 p-0.5 object-contain shrink-0"
-           onerror="this.style.display='none'; document.getElementById('logoFallback').style.display='flex';">
-      <div id="logoFallback" style="display:none"
-           class="min-w-[36px] min-h-[36px] px-1.5 rounded-full bg-white/15 border border-white/25 text-white items-center justify-center shrink-0">
-        <span class="text-xs font-bold tracking-wide">สสอ.</span>
-      </div>
-      <div class="min-w-0">
-        <h1 class="text-base font-bold leading-tight truncate">ตารางงาน</h1>
-        <p class="text-[0.8125rem] text-white/80 leading-tight truncate">สสอ.สอง แพร่</p>
-      </div>
+<body class="schedule-page min-h-screen">
+<header class="schedule-header">
+  <div class="schedule-header-inner">
+    <div>
+      <h1>ตารางงาน</h1>
+      <p>สสอ.สอง แพร่</p>
     </div>
-    <div class="flex items-center gap-1.5 min-w-0 max-w-full">
-      <span id="modeBadge" role="status" aria-live="polite" data-mode="loading" aria-busy="false"
-            class="inline-flex items-center gap-1.5 min-w-0 max-w-[11rem] sm:max-w-[16rem] rounded-full border border-white/25 bg-white/15 px-2.5 py-1 text-xs font-semibold text-white">
-        <span id="modeBadgeDot" class="hidden w-2 h-2 rounded-full bg-emerald-200 animate-pulse motion-reduce:animate-none shrink-0" aria-hidden="true"></span>
-        <span id="modeBadgeText" class="truncate">กำลังเปิด…</span>
-      </span>
-      <button id="btnRefresh" type="button" aria-label="รีเฟรชตารางงาน"
-              class="inline-flex items-center justify-center shrink-0 w-11 h-11 min-w-[44px] min-h-[44px] max-w-[52px] max-h-[52px] rounded-full text-white/90 hover:bg-white/15 active:bg-white/20 text-lg font-bold transition-colors motion-reduce:transition-none disabled:opacity-40 disabled:hover:bg-transparent focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white">⟳</button>
-    </div>
+    <span id="modeBadge" role="status" aria-live="polite" data-mode="loading" aria-busy="false" class="inline-flex items-center gap-1.5 font-semibold">
+      <span id="modeBadgeDot" class="hidden w-2 h-2 rounded-full bg-emerald-200 animate-pulse motion-reduce:animate-none shrink-0" aria-hidden="true"></span>
+      <span id="modeBadgeText">กำลังเปิด…</span>
+    </span>
   </div>
 </header>
 
-<div class="max-w-lg md:max-w-xl lg:max-w-5xl mx-auto px-4 pt-3 pb-10 lg:pt-5">
-
+<div class="schedule-frame">
   <!-- แถบเชิญเจ้าหน้าที่ล็อกอินแบบแถวเดียว (โชว์เฉพาะ Public View ที่มี LIFF ให้ใช้) -->
-  <section id="loginCta" aria-label="เข้าสู่ระบบเจ้าหน้าที่" class="hidden mb-3">
+  <section id="loginCta" aria-label="เข้าสู่ระบบเจ้าหน้าที่" class="schedule-login hidden">
     <div class="ui-alert ui-alert-info flex flex-wrap items-center justify-between gap-2.5 py-2 text-[0.8125rem]">
       <p class="min-w-0 flex-1 basis-[9.5rem] leading-snug">เจ้าหน้าที่เข้าสู่ระบบ LINE เพื่อดูผู้รับผิดชอบและผู้ลา</p>
       <button id="btnLogin" type="button" class="ui-btn-primary shrink-0 px-3 py-2 text-[0.8125rem] whitespace-nowrap">เข้าสู่ระบบ LINE</button>
     </div>
   </section>
 
-  <div id="scheduleLayout" class="lg:grid lg:grid-cols-[336px_minmax(0,1fr)] lg:items-start lg:gap-6">
-
-    <aside id="scheduleSidebar" class="lg:sticky lg:top-4 space-y-3 mb-4 lg:mb-0">
-      <!-- ===== เลือกเดือน ===== -->
-      <nav class="ui-card px-2.5 py-2" aria-label="เลือกเดือน">
-        <div class="flex items-center justify-between gap-1">
-          <button id="btnPrev" type="button" aria-label="เดือนก่อนหน้า" class="w-11 h-11 max-w-[52px] max-h-[52px] shrink-0 rounded-full hover:bg-slate-100 text-slate-600 text-lg font-bold disabled:opacity-30 disabled:hover:bg-transparent focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand">‹</button>
-          <div class="relative flex items-center min-w-0">
-            <button id="btnMonth" type="button" aria-haspopup="true" aria-expanded="false"
-                    class="min-h-11 min-w-0 rounded-control px-2.5 py-2 font-bold focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand">
-              <span id="monthLabel">—</span> <span aria-hidden="true" class="text-slate-400 text-xs">▾</span>
+  <div id="scheduleLayout" class="schedule-layout">
+    <div id="scheduleSidebar" class="schedule-navigation">
+      <nav aria-label="เลือกเดือน">
+        <div class="schedule-month-line">
+          <div class="schedule-month-anchor">
+            <button id="btnMonth" type="button" aria-expanded="false" aria-controls="monthPicker" class="schedule-control">
+              <svg class="schedule-icon" aria-hidden="true"><use href="../assets/schedule-icons.svg#schedule-icon-calendar"/></svg>
+              <span id="monthLabel">—</span>
+              <svg class="schedule-icon" aria-hidden="true"><use href="../assets/schedule-icons.svg#schedule-icon-caret"/></svg>
             </button>
-            <!-- รายการเดือนที่ระบบให้ดู: ย้อน 1 ถึงล่วงหน้า 6 เดือน (เจ้าหน้าที่ ±12) ตามวงที่เซิร์ฟเวอร์ส่งมา -->
-            <div id="monthPicker" class="hidden absolute left-1/2 -translate-x-1/2 top-full mt-2 z-20 w-60 max-w-[calc(100vw-2rem)] max-h-[60vh] overflow-y-auto ui-card p-1.5" aria-label="เลือกเดือน"></div>
+            <div id="monthPicker" class="schedule-month-picker hidden ui-card">
+              <div class="flex items-center justify-between gap-1">
+                <button id="btnPrev" type="button" class="ui-btn-secondary">เดือนก่อนหน้า</button>
+                <button id="btnNext" type="button" class="ui-btn-secondary">เดือนถัดไป</button>
+              </div>
+              <div id="monthPickerItems"></div>
+            </div>
           </div>
-          <button id="btnNext" type="button" aria-label="เดือนถัดไป" class="w-11 h-11 max-w-[52px] max-h-[52px] shrink-0 rounded-full hover:bg-slate-100 text-slate-600 text-lg font-bold disabled:opacity-30 disabled:hover:bg-transparent focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand">›</button>
+          <button id="btnRefresh" type="button" aria-label="รีเฟรชตารางงาน"><span>อัปเดตตาราง</span></button>
         </div>
-        <!-- ปุ่มลัด "กลับไปวันนี้" แสดงเฉพาะเมื่อดูเดือนอื่น หรือเลือกวันที่อื่นที่ไม่ใช่วันนี้ -->
-        <button id="btnToday" type="button" class="hidden mt-2 ui-btn-soft w-full text-[0.8125rem] gap-1.5">
-          <span aria-hidden="true">↩</span><span>กลับไปวันนี้</span>
-        </button>
+        <button id="btnToday" type="button" class="hidden mt-2 ui-btn-soft">กลับไปวันนี้</button>
       </nav>
 
-      <!-- ===== ปฏิทินย่อของเดือนที่ดู — พับไว้บนมือถือเพื่อให้เห็นงานวันนี้ก่อน กางตลอดบนเดสก์ท็อป ===== -->
-      <div id="miniCal" class="hidden ui-card px-2 py-2 sm:px-3 lg:px-2.5 lg:py-3"></div>
-    </aside>
+      <nav id="scheduleWeek" class="schedule-week hidden" aria-label="สัปดาห์ที่แสดง" data-swipe-guard="true"></nav>
 
-    <main id="scheduleMain" class="min-w-0">
-      <!-- ===== แถบกรองประเภทและค้นหาในเดือน ===== -->
-      <section id="filterControls" aria-label="ตัวกรองตารางงาน" class="hidden mb-3 space-y-2">
-        <div class="relative">
-          <label for="searchInput" class="sr-only">ค้นหารายการในเดือนนี้</label>
-          <span aria-hidden="true" class="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-sm text-slate-400">🔍</span>
-          <input id="searchInput" type="search" autocomplete="off" inputmode="search"
-                 placeholder="ค้นหางาน หรือสถานที่ในเดือนนี้…"
-                 class="ui-field pl-9 pr-11 text-[0.8125rem] [&::-webkit-search-cancel-button]:appearance-none [&::-webkit-search-decoration]:appearance-none">
-          <button id="btnClearSearch" type="button" aria-label="ล้างคำค้นหา" hidden
-                  class="hidden absolute right-0 top-1/2 -translate-y-1/2 min-w-11 min-h-11 items-center justify-center rounded-control text-slate-400 hover:text-slate-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand">✕</button>
+      <section id="filterControls" aria-label="ค้นหาและกรองตารางงาน" class="hidden">
+        <div class="schedule-search-line">
+          <div class="schedule-search">
+            <label for="searchInput" class="sr-only">ค้นหาตารางงาน</label>
+            <svg class="schedule-icon" aria-hidden="true"><use href="../assets/schedule-icons.svg#schedule-icon-search"/></svg>
+            <input id="searchInput" type="search" autocomplete="off" inputmode="search" placeholder="ค้นหางาน" class="ui-field">
+            <button id="btnClearSearch" type="button" aria-label="ล้างคำค้นหา" hidden
+                    class="hidden absolute right-0 top-1/2 -translate-y-1/2 min-w-11 min-h-11 items-center justify-center rounded-control text-slate-600">✕</button>
+            <details id="scheduleFilterMenu" class="schedule-filter-menu">
+              <summary id="btnCategoryFilter" title="กรองตามประเภท">
+                <svg class="schedule-icon" aria-hidden="true"><use href="../assets/schedule-icons.svg#schedule-icon-filter"/></svg>
+                <span class="sr-only">กรองตามประเภท</span>
+              </summary>
+              <div id="filterChips" role="group" aria-label="กรองตามประเภท" data-swipe-guard="true"
+                   class="ui-card flex flex-wrap items-center gap-2 px-2 py-1.5"></div>
+            </details>
+          </div>
+          <button id="btnMiniCalToggle" type="button" data-mini-cal-toggle="true" aria-expanded="false" aria-controls="miniCalPanel" class="schedule-control">
+            <svg class="schedule-icon" aria-hidden="true"><use href="../assets/schedule-icons.svg#schedule-icon-calendar"/></svg>
+            ปฏิทินเดือน
+          </button>
         </div>
-        <div id="filterChips" role="group" aria-label="กรองตามประเภท" data-swipe-guard="true"
-             class="flex items-center gap-2 overflow-x-auto py-1.5 -my-1 px-1.5 -mx-1.5"></div>
       </section>
+    </div>
 
-      <!-- ===== รายการ ===== -->
-      <section id="viewList"></section>
+    <aside id="miniCal" class="hidden ui-card p-2" aria-label="ปฏิทินเดือน"></aside>
+
+    <main id="scheduleMain" class="schedule-main">
+      <section id="viewList" tabindex="-1" aria-label="รายการตารางงาน"></section>
 
       <!-- สถานะกำลังโหลด (3 skeleton cards รองรับ prefers-reduced-motion) และผิดพลาด -->
       <div id="viewLoading" role="status" aria-live="polite" aria-label="กำลังโหลดตารางงาน" class="space-y-3">
@@ -200,6 +189,10 @@
     currentData: null, // ข้อมูลเดือนล่าสุดที่กำลังแสดง (ใช้ re-render เมื่อสลับพับ/กาง)
   };
   let enrichmentSeq = 0;
+
+  function icon(name) {
+    return '<svg class="schedule-icon" aria-hidden="true"><use href="../assets/schedule-icons.svg#schedule-icon-' + name + '"/></svg>';
+  }
 
   function $(id) { return document.getElementById(id); }
 
@@ -465,9 +458,16 @@
     $('viewError').classList.toggle('hidden', which !== 'error');
     // ซ่อนรายการเดิมและแถบตัวกรองตอนโหลด/ผิดพลาด — กันเนื้อหาหรือตัวเลขเดือนเก่าค้างปนกับสถานะใหม่
     $('filterControls').classList.toggle('hidden', which !== 'none');
-    $('miniCal').classList.toggle('hidden', which !== 'none');
+    syncMiniCalendar_(which === 'none');
+    $('scheduleWeek').classList.toggle('hidden', which !== 'none');
     $('viewList').classList.toggle('hidden', which !== 'none');
     if (which === 'none') $('viewList').innerHTML = '';
+  }
+
+  function syncMiniCalendar_(loaded) {
+    $('miniCal').classList.toggle('hidden', !loaded);
+    $('miniCal').classList.toggle('schedule-calendar-collapsed', !state.miniCalOpen);
+    $('btnMiniCalToggle').setAttribute('aria-expanded', String(state.miniCalOpen));
   }
 
   // วงเดือนที่ใช้จริง — จากเซิร์ฟเวอร์ตามโหมด หรือ fallback ค่าสาธารณะก่อน response แรกถึง
@@ -566,6 +566,12 @@
   }
 
   function dayHeader(dateStr, counts, variant) {
+    if (dateStr === state.selectedDate) {
+      const title = (dateStr === state.today ? 'วันนี้ · ' : 'วัน' + THAI_DAYS[dayParts(dateStr).dow] + ' · ') +
+        ThaiDate.format(dateStr);
+      return '<h2 class="schedule-day-heading"' + (dateStr === state.today ? ' id="todayHeading" tabindex="-1"' : '') +
+        '>' + escapeHtml(title) + '</h2>';
+    }
     const info = dayParts(dateStr);
     const style = DAY_SECTION_STYLES[variant] || DAY_SECTION_STYLES.upcoming;
     const isToday = variant === 'today';
@@ -595,19 +601,10 @@
   function itemCard(item, cardKey) {
     const rawTime = String(item.time == null ? '' : item.time).trim();
     const isTimed = parseStartMinutes_(rawTime) !== null;
-    const onLeaveList = (state.full && Array.isArray(item.assigneesOnLeave))
-      ? item.assigneesOnLeave.map(s => String(s || '').trim()).filter(Boolean)
-      : [];
+    const onLeaveList = taskLeaveAssignees(item);
     const onLeaveSet = new Set(onLeaveList);
-    const accentClass = onLeaveList.length
-      ? 'border-l-amber-500'
-      : (isTimed ? 'border-l-brand' : 'border-l-slate-300');
-
-    const timePill = isTimed
-      ? '<span data-time-badge="timed" class="ui-badge border-brand/20 bg-brand-soft py-0.5 font-bold text-brand-strong gap-1 tabular-nums">' +
-          '<span aria-hidden="true">🕒</span><span>' + escapeHtml(rawTime) + '</span>' +
-        '</span>'
-      : '<span data-time-badge="all-day" class="ui-badge ui-badge-neutral py-0.5">ทั้งวัน</span>';
+    const time = '<span class="schedule-task-time" data-time-badge="' + (isTimed ? 'timed' : 'all-day') +
+      '">' + (isTimed ? escapeHtml(rawTime) : 'ทั้งวัน') + '</span>';
 
     const rangeText = String(item.range || '').trim();
     const rangePill = rangeText
@@ -617,48 +614,25 @@
 
     const locationText = String(item.location || '').trim();
     const locationRow = locationText
-      ? '<div data-task-location="true" class="mt-1.5 flex items-start gap-1.5 text-[0.8125rem] text-slate-600">' +
-          '<span aria-hidden="true" class="shrink-0">📍</span>' +
-          '<span class="min-w-0 leading-snug">' + escapeHtml(locationText) + '</span>' +
-        '</div>'
+      ? '<div data-task-location="true" class="schedule-task-meta">' +
+          icon('pin') + '<span>' + escapeHtml(locationText) + '</span></div>'
       : '';
 
-    const assigneeNames = state.full
-      ? String(item.assignees || '').split(',').map(s => s.trim()).filter(Boolean)
-      : [];
-    const assigneeChips = assigneeNames.length
-      ? '<div data-assignee-list="true" class="mt-2 flex flex-wrap items-center gap-1.5">' +
-          assigneeNames.map(name => {
-            const isOnLeave = onLeaveSet.has(name);
-            const isSelf = !!(state.viewer && name === state.viewer);
-            const chipType = isOnLeave ? 'on-leave' : (isSelf ? 'self' : 'member');
-            const chipClass = isOnLeave
-              ? 'border-amber-300 bg-amber-100 text-amber-900 font-semibold'
-              : (isSelf
-                ? 'border-brand/30 bg-brand-soft text-brand-strong font-semibold'
-                : 'border-slate-200 bg-slate-100 text-slate-700');
-            const suffix = isOnLeave && isSelf
-              ? ' · ฉัน · ลา'
-              : (isOnLeave ? ' · ลา' : (isSelf ? ' · ฉัน' : ''));
-            return (
-              '<span data-assignee-chip="' + chipType + '"' +
-                (isSelf ? ' data-assignee-self="true"' : '') +
-                (isOnLeave ? ' data-assignee-on-leave="true"' : '') +
-                ' class="inline-flex items-center rounded-full border px-2.5 py-0.5 text-[0.8125rem] leading-snug ' + chipClass + '">' +
-                escapeHtml(name) + escapeHtml(suffix) +
-              '</span>'
-            );
-          }).join('') +
-        '</div>'
-      : '';
-
-    // ผู้รับผิดชอบกำลังลา — แบนเนอร์เตือนเด่นโทนอำพัน (เฉพาะ Staff View)
-    const conflictBanner = onLeaveList.length
-      ? '<div data-conflict-banner="true" class="ui-alert ui-alert-warning mt-2.5 flex items-start gap-2 px-3 py-2 text-[0.8125rem]">' +
-          '<span aria-hidden="true" class="shrink-0">⚠️</span>' +
-          '<div class="min-w-0 leading-snug"><span class="font-bold">ผู้รับผิดชอบกำลังลา:</span> <span>' +
-            escapeHtml(onLeaveList.join(', ')) + '</span></div>' +
-        '</div>'
+    const assigned = state.full ? String(item.assignees || '').split(',').map(name => name.trim()).filter(Boolean) : [];
+    const assignees = [...new Set([...onLeaveList, ...assigned])];
+    const assigneeRows = assignees.map(name => {
+      const isOnLeave = onLeaveSet.has(name);
+      const isSelf = state.viewer === name;
+      const kind = isOnLeave ? 'on-leave' : (isSelf ? 'self' : 'member');
+      const label = name + (isSelf ? ' · ฉัน' : '') + (isOnLeave ? ' · ลา' : '');
+      return '<div class="schedule-task-meta" data-assignee-chip="' + kind + '"' +
+        (isSelf ? ' data-assignee-self="true"' : '') +
+        (isOnLeave ? ' data-assignee-on-leave="true"' : '') + '>' +
+        icon('person') + '<span>' + escapeHtml(label) + '</span></div>';
+    }).join('');
+    const assigneeList = assigneeRows
+      ? '<div data-assignee-list="true"' + (onLeaveList.length ? ' data-conflict-banner="true"' : '') + '>' +
+          assigneeRows + '</div>'
       : '';
 
     const details = state.full ? String(item.details || '').trim() : '';
@@ -674,11 +648,11 @@
         : (details ? 'รายละเอียด' : 'หมายเหตุ');
       const toggleLabel = (isOpen ? 'ซ่อน' : 'ดู') + subjectLabel;
       accordionHtml =
-        '<div class="mt-2">' +
+        '<div class="schedule-task-details">' +
           '<button id="' + btnId + '" type="button" data-accordion-toggle="' + safeKey + '" aria-expanded="' + (isOpen ? 'true' : 'false') + '" aria-controls="' + panelId + '" ' +
-                  'class="-mx-1 inline-flex min-h-11 items-center gap-1.5 rounded-control px-2.5 py-2 text-[0.8125rem] font-semibold text-brand hover:bg-brand-soft/60 transition-colors motion-reduce:transition-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand">' +
-            '<span>' + toggleLabel + '</span>' +
-            '<span aria-hidden="true" class="text-xs">' + (isOpen ? '▴' : '▾') + '</span>' +
+                  'aria-label="' + toggleLabel + '" title="' + toggleLabel + '" ' +
+                  'class="schedule-task-detail-toggle inline-flex min-h-11 min-w-11 items-center rounded-control hover:bg-brand-soft/60">' +
+            icon('down') +
           '</button>' +
           '<div id="' + panelId + '" data-accordion-panel="' + safeKey + '" class="mt-1 rounded-control border border-slate-200 bg-surface-subtle px-3 py-2.5 text-[0.8125rem] text-slate-700 space-y-1.5' + (isOpen ? '' : ' hidden') + '"' + (isOpen ? '' : ' hidden') + '>' +
             (details ? '<div class="leading-relaxed"><span class="font-semibold text-slate-600">รายละเอียด:</span> ' + escapeHtml(details) + '</div>' : '') +
@@ -688,15 +662,72 @@
     }
 
     return (
-      '<article data-entry-type="task" class="ui-card border-l-4 ' + accentClass + ' p-3.5 sm:p-4 mt-2.5">' +
-        '<div class="flex flex-wrap items-center gap-1.5">' + timePill + rangePill + '</div>' +
-        '<h3 class="mt-2 text-[0.9375rem] font-bold leading-snug text-slate-900">' + escapeHtml(item.title) + '</h3>' +
-        locationRow +
-        assigneeChips +
-        conflictBanner +
-        accordionHtml +
+      '<article id="task-' + cardKey + '" data-entry-type="task" class="schedule-task">' +
+        time +
+        '<div class="schedule-task-body">' +
+          '<h3>' + escapeHtml(item.title) + '</h3>' +
+          locationRow +
+          assigneeList +
+          rangePill +
+          accordionHtml +
+        '</div>' +
       '</article>'
     );
+  }
+
+  function taskLeaveAssignees(item) {
+    return state.full && Array.isArray(item.assigneesOnLeave)
+      ? item.assigneesOnLeave.map(name => String(name || '').trim()).filter(Boolean)
+      : [];
+  }
+
+  function renderConflictSummary(date, tasks) {
+    let firstConflict = -1;
+    let count = 0;
+    tasks.forEach((task, index) => {
+      if (!taskLeaveAssignees(task).length) return;
+      if (firstConflict === -1) firstConflict = index;
+      count += 1;
+    });
+    if (!count) return '';
+    return '<div class="schedule-conflicts">' +
+      '<p>' + icon('warning') + '<span>งานที่ชนวันลา ' + count + ' งาน</span></p>' +
+      '<a href="#task-' + date + '-' + firstConflict + '">ดูงานที่ชนวันลา' + icon('next') + '</a>' +
+      '</div>';
+  }
+
+  function renderScheduleWeek(data) {
+    const reference = state.selectedDate || (state.today.startsWith(state.month) ? state.today : state.month + '-01');
+    const sunday = new Date(reference + 'T00:00:00Z');
+    sunday.setUTCDate(sunday.getUTCDate() - sunday.getUTCDay());
+    const cells = THAI_DAYS_SHORT.map((weekday, index) => {
+      const day = new Date(sunday);
+      day.setUTCDate(day.getUTCDate() + index);
+      const date = day.toISOString().slice(0, 10);
+      const available = date.startsWith(state.month + '-');
+      const selected = date === state.selectedDate;
+      const work = available && (data.items || []).some(item => item && item.date === date && !item.isBirthday);
+      const leave = available && state.full && (data.leaves || []).some(row => row && row.date === date);
+      const label = dayLabel(date) + (work ? ' มีงาน' : '') + (leave ? ' มีวันลา' : '') +
+        (available ? '' : ' อยู่นอกเดือนที่แสดง');
+      return '<button type="button" class="schedule-week-day" id="week-day-' + date + '" data-select-date="' + date +
+        '" aria-label="' + escapeHtml(label) + '" aria-pressed="' + selected + '"' +
+        (date === state.today ? ' aria-current="date"' : '') + (available ? '' : ' disabled') + '>' +
+        '<span aria-hidden="true">' + weekday + '</span><strong aria-hidden="true">' + day.getUTCDate() + '</strong>' +
+        '<span class="schedule-markers" aria-hidden="true">' +
+          (work ? '<i class="schedule-marker"></i>' : '') + (leave ? '<i class="schedule-marker schedule-marker-leave"></i>' : '') +
+        '</span></button>';
+    }).join('');
+
+    const week = $('scheduleWeek');
+    const focusedDay = document.activeElement?.closest?.('#scheduleWeek') ? document.activeElement.id : '';
+    const scrollLeft = week.querySelector('.schedule-week-days')?.scrollLeft || 0;
+    week.innerHTML = '<div class="schedule-week-days">' + cells + '</div>' +
+      '<div class="schedule-legend"><span><i class="schedule-marker" aria-hidden="true"></i>งาน</span>' +
+      (state.full ? '<span><i class="schedule-marker schedule-marker-leave" aria-hidden="true"></i>วันลา</span>' : '') + '</div>';
+    const strip = week.querySelector('.schedule-week-days');
+    if (strip) strip.scrollLeft = scrollLeft;
+    if (focusedDay) $(focusedDay)?.focus({ preventScroll: true });
   }
 
   // ปฏิทินย่อของเดือนที่ดู: จุดเขียว = งานตามตาราง / จุดอำพัน = ผู้ลาอนุมัติแล้ว (เฉพาะ Staff View)
@@ -766,22 +797,15 @@
       '</div>';
 
     $('miniCal').innerHTML =
-      '<button id="btnMiniCalToggle" type="button" data-mini-cal-toggle="true" aria-expanded="' + (expanded ? 'true' : 'false') + '" aria-controls="miniCalPanel" ' +
-              'class="w-full min-h-11 flex items-center justify-between gap-2 rounded-control px-1.5 py-1 text-left lg:hidden hover:bg-slate-50 transition-colors motion-reduce:transition-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand">' +
-        '<span class="min-w-0 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">' +
-          '<span class="text-sm font-bold text-slate-800">ปฏิทินเดือนนี้</span>' +
-          '<span data-mini-cal-summary="true" class="text-[0.8125rem] font-medium text-text-muted">' + escapeHtml(summaryText) + '</span>' +
-        '</span>' +
-        '<span class="shrink-0 text-[0.8125rem] font-semibold text-brand">' + (expanded ? 'ซ่อนปฏิทิน ▴' : 'ดูปฏิทิน ▾') + '</span>' +
-      '</button>' +
       '<div class="hidden lg:flex items-center justify-between gap-2 pb-2 mb-2 border-b border-slate-100">' +
         '<span class="text-sm font-bold text-slate-800">ปฏิทินเดือนนี้</span>' +
         '<span data-mini-cal-desktop-summary="true" class="text-[0.8125rem] font-medium text-text-muted">' + escapeHtml(summaryText) + '</span>' +
       '</div>' +
       '<div id="miniCalPanel" data-mini-cal-panel="true" class="' + (expanded ? 'block' : 'hidden lg:block') + ' mt-2 pt-2 border-t border-slate-100 lg:mt-0 lg:pt-0 lg:border-t-0">' +
+        '<div class="schedule-month-grid" data-swipe-guard="true">' +
         '<div class="grid grid-cols-7 gap-0 text-center text-xs font-semibold text-slate-400 mb-1">' +
           THAI_DAYS_SHORT.map(d => '<div>' + d + '</div>').join('') + '</div>' +
-        '<div class="grid grid-cols-7 gap-0">' + cells + '</div>' +
+        '<div class="grid grid-cols-7 gap-0">' + cells + '</div></div>' +
         legendHtml +
       '</div>';
   }
@@ -802,7 +826,14 @@
     };
     const isEmpty = counts.tasks + counts.leaves + counts.birthdays === 0;
     const style = DAY_SECTION_STYLES[variant] || DAY_SECTION_STYLES.upcoming;
-    const emptyTodayHtml = (variant === 'today' && isEmpty)
+    const leavesHtml = leavesGroupCard(visibleLeaves);
+    const availabilityHtml = date === state.selectedDate && sortedTasks.length && leavesHtml
+      ? '<details class="schedule-staff-availability"><summary>ผู้ลาอนุมัติแล้ว · ' + counts.leaves +
+        ' คน</summary>' + leavesHtml + '</details>'
+      : leavesHtml;
+    const emptyTodayHtml = (date === state.selectedDate && isEmpty && !filtering)
+      ? '<p class="ui-empty-state">ไม่มีรายการตามตารางในวันนี้</p>'
+      : (variant === 'today' && isEmpty)
       ? '<div data-empty-today="true" class="ui-empty-state border-brand/20 bg-white/95 py-5 mt-2">' +
           '<p class="text-sm font-semibold text-slate-800">' +
             (filtering ? 'วันนี้ไม่มีงานที่คุณรับผิดชอบ' : 'วันนี้ไม่มีงานตามตาราง') +
@@ -815,11 +846,12 @@
         '</div>'
       : '';
     return (
-      '<section class="' + style.section + '" id="d-' + date + '" data-day-section="' + variant + '">' +
+      '<section class="' + (date === state.selectedDate ? 'schedule-selected-day' : style.section) + '" id="d-' + date + '" data-day-section="' + variant + '">' +
         dayHeader(date, counts, variant) +
         emptyTodayHtml +
+        (date === state.selectedDate && !filtering ? renderConflictSummary(date, sortedTasks) : '') +
         sortedTasks.map((item, idx) => itemCard(item, date + '-' + idx)).join('') +
-        leavesGroupCard(visibleLeaves) +
+        availabilityHtml +
         sortedBirthdays.map(birthdayBanner).join('') +
       '</section>'
     );
@@ -944,9 +976,6 @@
   function syncSearchControls_() {
     const input = $('searchInput');
     if (input) {
-      input.placeholder = state.full
-        ? 'ค้นหางาน สถานที่ ผู้รับผิดชอบ หรือผู้ลา…'
-        : 'ค้นหางาน หรือสถานที่ในเดือนนี้…';
       if (input.value !== state.query) input.value = state.query;
     }
     const clearBtn = $('btnClearSearch');
@@ -1076,7 +1105,8 @@
     const matchCount = selectedDate
       ? countBucketEntries_(dayBuckets[selectedDate])
       : dates.reduce((sum, d) => sum + countBucketEntries_(dayBuckets[d]), 0);
-    const activeBarHtml = renderActiveFilterBar_(selectedDate, category, state.query, matchCount);
+    const activeBarHtml = selectedDate === state.today && !filtering
+      ? '' : renderActiveFilterBar_(selectedDate, category, state.query, matchCount);
 
     let html = '';
     if (selectedDate) {
@@ -1084,12 +1114,9 @@
         ? 'today'
         : (isCurrentMonth && selectedDate < state.today ? 'past' : 'upcoming');
       const bucket = dayBuckets[selectedDate];
-      const hasEntries = matchCount > 0;
-      const selectedBody = hasEntries
+      const selectedBody = matchCount > 0 || !filtering
         ? renderDaySection(selectedDate, bucket, variant, filtering)
-        : (variant === 'today' && !filtering
-          ? renderDaySection(selectedDate, bucket, variant, false)
-          : renderZeroMatchEmptyState_(selectedDate));
+        : renderZeroMatchEmptyState_(selectedDate);
       html = activeBarHtml + selectedBody;
     } else if (isCurrentMonth) {
       const pastDates = dates.filter(d => d < state.today);
@@ -1145,6 +1172,7 @@
     showStatus('none');
     syncSearchControls_();
     renderFilterChips_(data);
+    renderScheduleWeek(data);
     const buckets = buildDayBuckets_(data);
     renderMiniCalendarFromData_(data, buckets);
     renderScheduleList_(data, buckets);
@@ -1172,15 +1200,6 @@
     }
   }
 
-  const MODE_BADGE_BASE_CLASS =
-    'inline-flex items-center gap-1.5 min-w-0 max-w-[11rem] sm:max-w-[16rem] rounded-full border px-2.5 py-1 text-xs font-semibold';
-
-  const MODE_BADGE_VARIANTS = {
-    staff: ' border-white/80 bg-white text-brand-strong',
-    checking: ' border-emerald-200/40 bg-white/15 text-white',
-    public: ' border-white/25 bg-white/15 text-white',
-  };
-
   function syncModeBadge_() {
     const badge = $('modeBadge');
     const badgeText = $('modeBadgeText');
@@ -1188,7 +1207,7 @@
     const mode = state.full ? 'staff' : (state.enriching ? 'checking' : 'public');
 
     const label = mode === 'staff'
-      ? (state.viewer ? '✓ เจ้าหน้าที่ · ' + state.viewer : '✓ มุมมองเจ้าหน้าที่')
+      ? 'เจ้าหน้าที่'
       : (mode === 'checking' ? 'กำลังตรวจสิทธิ์…' : 'มุมมองทั่วไป');
 
     const title = mode === 'staff'
@@ -1199,7 +1218,6 @@
     badge.setAttribute('data-mode', mode);
     badge.setAttribute('aria-busy', mode === 'checking' ? 'true' : 'false');
     badge.title = title;
-    badge.className = MODE_BADGE_BASE_CLASS + MODE_BADGE_VARIANTS[mode];
     badgeDot.classList.toggle('hidden', mode !== 'checking');
 
     // ปุ่มล็อกอินโชว์เฉพาะ: Public View + มี LIFF ของหน้านี้ให้ล็อกอิน (ซ่อนระหว่างกำลังตรวจสิทธิ์)
@@ -1330,7 +1348,7 @@
         '</button>'
       );
     });
-    $('monthPicker').innerHTML = parts.join('');
+    $('monthPickerItems').innerHTML = parts.join('');
   }
 
   // เปิด/ปิดรายการเดือน (ไม่ส่งค่า = สลับ) — เปิดใหม่ทุกครั้งเพราะเดือนที่ดูอยู่/เดือนปัจจุบันเปลี่ยนได้
@@ -1349,11 +1367,11 @@
     });
   }
 
-  async function loadMonth(month) {
+  async function loadMonth(month, { selection = '' } = {}) {
     state.today = todayStr(); // คำนวณใหม่ทุกครั้ง — เปิดค้างข้ามเที่ยงคืนแล้วป้าย "วันนี้"/จุด scroll ต้องตามเวลาจริง
     state.month = month;
     state.showPastDays = false;
-    state.selectedDate = '';
+    state.selectedDate = selection === 'today' ? state.today : selection;
     state.query = '';
     state.expandedCards.clear();
     state.currentData = null;
@@ -1391,7 +1409,7 @@
   async function boot() {
     // public-first จริง: เริ่มโหลดตารางสาธารณะทันทีโดยที่ state.liffReady ยังเป็น false
     // ดังนั้น initial request จะไม่ผูกกับ LINE/roster/leave enrichment และไม่ถูก LIFF init บล็อก
-    const initialLoad = loadMonth(todayMonth());
+    const initialLoad = loadMonth(todayMonth(), { selection: 'today' });
 
     // เริ่ม LIFF แบบขนานหลัง public request ถูกเริ่มไปแล้ว
     // แต่ยังไม่เปิด liffReady จนกว่า initial public render จะจบ เพื่อไม่ให้ response
@@ -1440,8 +1458,11 @@
     }
   }
 
-  $('btnPrev').addEventListener('click', function () { loadMonth(shiftMonth(state.month, -1)); });
-  $('btnNext').addEventListener('click', function () { loadMonth(shiftMonth(state.month, 1)); });
+  function browseMonth(offset) {
+    return loadMonth(shiftMonth(state.month, offset)).finally(() => $('btnMonth').focus({ preventScroll: true }));
+  }
+  $('btnPrev').addEventListener('click', () => browseMonth(-1));
+  $('btnNext').addEventListener('click', () => browseMonth(1));
   $('btnToday').addEventListener('click', function () {
     const targetMonth = todayMonth();
     toggleMonthPicker(false);
@@ -1453,10 +1474,10 @@
     };
     if (state.month !== targetMonth) {
       state.selectedDate = '';
-      return loadMonth(targetMonth).then(finishJump);
+      return loadMonth(targetMonth, { selection: 'today' }).then(finishJump);
     }
-    if (state.selectedDate) {
-      state.selectedDate = '';
+    if (state.selectedDate !== state.today) {
+      state.selectedDate = state.today;
       if (state.currentData) renderMonth(state.currentData);
       else syncTodayButton_();
     }
@@ -1467,7 +1488,7 @@
   // อายุ cache ฝั่งเซิร์ฟเวอร์ (≤5 นาที) — ต้องการของสดกว่านั้นให้เป็นฟีเจอร์ฝั่งผู้ดูแลเท่านั้น
   $('btnRefresh').addEventListener('click', function () {
     delete state.cache[cacheKey(state.month)];
-    loadMonth(state.month);
+    return loadMonth(state.month, { selection: state.selectedDate });
   });
   $('btnMonth').addEventListener('click', function () { toggleMonthPicker(); });
   $('monthPicker').addEventListener('click', function (e) {
@@ -1479,16 +1500,23 @@
         $('btnMonth').focus();
       });
     }
+    if (state.selectedDate && state.currentData) {
+      state.selectedDate = '';
+      renderMonth(state.currentData);
+    }
     $('btnMonth').focus();
   });
   // แตะนอกรายการ = ปิด / กด Esc = ปิดแล้วคืน focus กลับที่ปุ่มชื่อเดือน
   document.addEventListener('click', function (e) {
     if (!$('monthPicker').classList.contains('hidden') &&
         !e.target.closest('#monthPicker') && !e.target.closest('#btnMonth')) toggleMonthPicker(false);
+    if (!$('scheduleFilterMenu').open || e.target.closest('#scheduleFilterMenu')) return;
+    $('scheduleFilterMenu').open = false;
   });
   function setMiniCalOpen_(open) {
     state.miniCalOpen = !!open;
     if (state.currentData) renderMiniCalendarFromData_(state.currentData);
+    syncMiniCalendar_(!!state.currentData);
     const nextToggle = $('btnMiniCalToggle');
     if (nextToggle) nextToggle.focus();
   }
@@ -1497,6 +1525,11 @@
     if (!$('monthPicker').classList.contains('hidden')) {
       toggleMonthPicker(false);
       $('btnMonth').focus();
+      return;
+    }
+    if ($('scheduleFilterMenu').open) {
+      $('scheduleFilterMenu').open = false;
+      $('btnCategoryFilter').focus();
       return;
     }
     if (state.miniCalOpen) {
@@ -1517,12 +1550,15 @@
     }
   });
   // แตะวันที่มีรายการในปฏิทินย่อ = ไฮไลต์และกรองลิสต์เฉพาะวันนั้น (แตะซ้ำเพื่อยกเลิก)
+  $('btnMiniCalToggle').addEventListener('click', () => setMiniCalOpen_(!state.miniCalOpen));
+  $('scheduleWeek').addEventListener('click', function (e) {
+    const button = e.target.closest('[data-select-date]');
+    if (!button || button.disabled) return;
+    state.selectedDate = button.dataset.selectDate;
+    renderMonth(state.currentData);
+    $('week-day-' + state.selectedDate).focus({ preventScroll: true });
+  });
   $('miniCal').addEventListener('click', function (e) {
-    const toggleBtn = e.target.closest('[data-mini-cal-toggle]');
-    if (toggleBtn) {
-      setMiniCalOpen_(!state.miniCalOpen);
-      return;
-    }
     const dateBtn = e.target.closest('[data-select-date]');
     if (!dateBtn) return;
     const targetDate = dateBtn.dataset.selectDate;
@@ -1545,8 +1581,7 @@
         renderFilterChips_(null);
         syncTodayButton_();
       }
-      const chipAll = $('chip-all');
-      if (chipAll) chipAll.focus();
+      $('searchInput').focus();
       return;
     }
     const clearDateBtn = e.target.closest('[data-clear-selected-date]');
@@ -1667,11 +1702,11 @@
     state.expandedCards.clear();
     if (state.currentData) renderMonth(state.currentData);
     else renderFilterChips_(null);
-    const focusChip = $('chip-' + state.category);
-    if (focusChip) focusChip.focus();
+    $('scheduleFilterMenu').open = false;
+    $('btnCategoryFilter').focus();
   });
   $('btnRetry').addEventListener('click', function () {
-    return loadMonth(state.month);
+    return loadMonth(state.month, { selection: state.selectedDate });
   });
   $('btnLogin').addEventListener('click', function () {
     this.disabled = true;
