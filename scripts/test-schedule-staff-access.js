@@ -7,6 +7,7 @@ async page => {
   const task = { date, time: '08:30', title: 'งานสาธารณะทดสอบ', location: 'ห้องประชุมทดสอบ' };
   const monthBounds = { back: -1, fwd: 6 };
   const publicTask = page.getByRole('heading', { name: task.title });
+  const agenda = page.getByRole('region', { name: 'รายการตารางงาน' });
   const badge = page.locator('#modeBadgeText');
   const guidance = page.locator('#staffPrompt');
   const requests = [];
@@ -22,6 +23,9 @@ async page => {
   const staffDetails = 'รายละเอียดภายในทดสอบ';
   const staffOnly = page.getByText(/พิม ทดสอบ|รายละเอียดภายในทดสอบ|วันเกิดทดสอบ/);
   const token = 'synthetic-staff-session';
+  const replacementToken = 'synthetic-replacement-session';
+  const replacementName = 'นิด ทดสอบ';
+  let replacementCheck;
   const signIn = page.getByRole('button', { name: 'เข้าสู่ระบบ LINE' });
   const retry = page.getByRole('button', { name: 'ตรวจสิทธิ์อีกครั้ง' });
   page.setDefaultTimeout(5000);
@@ -41,13 +45,14 @@ async page => {
       return route.abort();
     }
     return route.fulfill({ contentType: 'application/javascript', body: `
+      window.syntheticAccessToken = '${token}';
       window.liff = {
         init: () => new Promise((resolve, reject) => {
           window.finishSyntheticInit = resolve;
           window.failSyntheticInit = () => reject(new Error('Synthetic LIFF init failure'));
         }),
         isLoggedIn: () => true,
-        getAccessToken: () => '${token}',
+        getAccessToken: () => window.syntheticAccessToken,
         isInClient: () => false,
         logout: () => { window.syntheticLogout = true; },
         login: () => { window.syntheticLogin = true; },
@@ -57,7 +62,10 @@ async page => {
   await page.route(api, async route => {
     const request = route.request().postDataJSON();
     requests.push(request);
-    let authCode = request.accessToken === token ? authorization : '';
+    const replacement = request.accessToken === replacementToken;
+    const hasStaffCredential = replacement || request.accessToken === token;
+    const assignee = replacement ? replacementName : staffName;
+    let authCode = hasStaffCredential ? authorization : '';
     if (request.accessToken === token && request.month === '2026-11' && holdNeighbor) {
       holdNeighbor = false;
       authCode = await new Promise(resolve => { releaseNeighbor = resolve; });
@@ -66,17 +74,18 @@ async page => {
       holdCheck = false;
       await new Promise(resolve => { releaseCheck = resolve; });
     }
-    const full = request.accessToken === token && authCode === '';
+    if (replacement && request.month === '2026-12') await replacementCheck;
+    const full = hasStaffCredential && authCode === '';
     if (!full && request.month === '2026-10') {
       return route.fulfill({ json: { ok: false, error: 'ดูได้ย้อนหลัง 1 เดือน และล่วงหน้าไม่เกิน 6 เดือน' } });
     }
     return route.fulfill({ json: {
       ok: true, month: request.month, full, viewMonths: full ? { back: -12, fwd: 12 } : monthBounds,
       items: request.month === '2026-12' ? [
-        full ? { ...task, assignees: staffName, details: staffDetails } : task,
+        full ? { ...task, assignees: assignee, details: replacement ? 'ข้อมูลของเซสชันใหม่' : staffDetails } : task,
         ...(full ? [{ date, title: 'วันเกิดทดสอบ', isBirthday: true }] : []),
       ] : [],
-      leaves: full && request.month === '2026-12' ? [{ date, name: staffName, type: 'ลาพักผ่อน' }] : [],
+      leaves: full && request.month === '2026-12' ? [{ date, name: assignee, type: 'ลาพักผ่อน' }] : [],
       ...(authCode ? { authCode } : {}),
     } });
   });
@@ -126,8 +135,13 @@ async page => {
   if (await page.getByRole('status', { name: 'กำลังโหลดตารางงาน' }).isVisible()) {
     throw new Error('Staff permission checks must not turn on schedule-data loading');
   }
+  await page.getByRole('button', { name: 'เชื่อมต่อ LINE ใหม่' }).focus();
   releaseCheck();
-  await page.getByRole('link', { name: 'ลงทะเบียนเจ้าหน้าที่' }).waitFor();
+  const register = page.getByRole('link', { name: 'ลงทะเบียนเจ้าหน้าที่' });
+  await register.waitFor();
+  if (!await register.evaluate(link => link === document.activeElement)) {
+    throw new Error('A completed staff check must move keyboard focus to registration when the reconnect button disappears');
+  }
   await publicTask.waitFor();
 
   authorization = 'LINE_UNAVAILABLE';
@@ -143,6 +157,9 @@ async page => {
   await recheck;
   await badge.getByText('เจ้าหน้าที่', { exact: true }).waitFor();
   await page.getByText(staffName, { exact: true }).first().waitFor();
+  if (!await agenda.evaluate(region => region === document.activeElement)) {
+    throw new Error('A successful retry must leave keyboard focus in the agenda when staff recovery controls disappear');
+  }
 
   await page.getByRole('navigation', { name: 'สัปดาห์ที่แสดง' }).getByRole('button', { name: /มีวันลา/ }).waitFor();
   await page.getByText('ผู้ลาอนุมัติแล้ว · 1 คน', { exact: true }).waitFor();
@@ -213,5 +230,51 @@ async page => {
   await page.getByRole('link', { name: 'ลงทะเบียนเจ้าหน้าที่' }).waitFor();
   await publicTask.waitFor();
 
-  return 'PASS Public View during SDK download and initialization, staff checks, recovery and late staff responses';
+  // LIFF can expose a replacement credential when the retained page regains focus.
+  authorization = '';
+  await page.goto(entry);
+  await page.waitForFunction(() => typeof window.finishSyntheticInit === 'function');
+  await page.evaluate(() => window.finishSyntheticInit());
+  await page.getByText(staffName, { exact: true }).first().waitFor();
+
+  let finishReplacement;
+  replacementCheck = new Promise(resolve => { finishReplacement = resolve; });
+  const requestReplacement = page.waitForRequest(request => request.url() === api &&
+    request.postDataJSON().month === '2026-12' && request.postDataJSON().accessToken === replacementToken);
+  try {
+    await page.evaluate(value => {
+      window.syntheticAccessToken = value;
+      window.dispatchEvent(new Event('focus'));
+    }, replacementToken);
+    await requestReplacement;
+    await badge.getByText('กำลังตรวจสิทธิ์…', { exact: true }).waitFor();
+    await publicTask.waitFor();
+    if (await staffOnly.count() || await week.getByRole('button', { name: /มีวันลา/ }).count() || await signIn.isVisible()) {
+      throw new Error('A replacement credential must keep the public agenda visible without old staff data or an expired-session prompt');
+    }
+  } finally {
+    finishReplacement();
+  }
+  await badge.getByText('เจ้าหน้าที่', { exact: true }).waitFor();
+  await page.getByText(replacementName, { exact: true }).first().waitFor();
+  if (await page.getByText(staffName, { exact: true }).count() || await page.evaluate(() => window.syntheticLogout)) {
+    throw new Error('Rechecking a replacement credential must not restore the prior session or sign the reader out');
+  }
+
+  await page.evaluate(() => {
+    window.syntheticAccessToken = '';
+    window.dispatchEvent(new Event('focus'));
+  });
+  await signIn.waitFor();
+  await publicTask.waitFor();
+  const returningSession = page.waitForRequest(request => request.url() === api &&
+    request.postDataJSON().month === '2026-12' && request.postDataJSON().accessToken === replacementToken);
+  await page.evaluate(value => {
+    window.syntheticAccessToken = value;
+    window.dispatchEvent(new Event('pageshow'));
+  }, replacementToken);
+  await returningSession;
+  await page.getByText(replacementName, { exact: true }).first().waitFor();
+
+  return 'PASS Public View during SDK setup, staff access checks, keyboard recovery, credential rotation and late responses';
 }

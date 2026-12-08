@@ -418,7 +418,10 @@
           // ตกไปที่ public transport error ด้านล่าง
         }
 
-        if (token && !staffRequestCurrent_(token, version)) throw staffSessionChanged_();
+        if (token && !staffRequestCurrent_(token, version)) {
+          reconcileStaffSession_();
+          throw staffSessionChanged_();
+        }
         if (
           !res.ok ||
           !data ||
@@ -1264,17 +1267,28 @@
     badge.title = title;
     badgeDot.classList.toggle('hidden', mode !== 'checking');
 
+    const focused = document.activeElement;
+    const wasInRecovery = focused?.closest?.('#loginCta');
     const issue = state.staffIssue;
     const reconnect = ['LIFF_SLOW', 'LIFF_UNAVAILABLE', 'CHECK_SLOW'].includes(issue);
     const canRetry = !state.enriching && ['UNAVAILABLE', 'UNREGISTERED'].includes(issue);
+    const needsSignIn = state.liffReady && !currentToken();
+    const showRecovery = reconnect || canRetry || (!state.enriching && needsSignIn);
     $('staffPrompt').textContent = STAFF_PROMPTS[issue] || 'เจ้าหน้าที่เข้าสู่ระบบ LINE เพื่อดูผู้รับผิดชอบและผู้ลา';
-    $('loginCta').classList.toggle('hidden', state.full || (!reconnect && (!state.liffReady || state.enriching)));
+    $('loginCta').classList.toggle('hidden', state.full || !showRecovery);
     $('btnLogin').classList.toggle('hidden', reconnect || canRetry);
     $('btnReconnectLine').classList.toggle('hidden', !reconnect);
     $('btnRetryStaff').classList.toggle('hidden', !canRetry);
     $('staffRegister').classList.toggle('hidden', issue !== 'UNREGISTERED');
     const openInLine = $('openScheduleInLine');
     openInLine.classList.toggle('hidden', !(reconnect || canRetry) || !openInLine.getAttribute('href'));
+
+    if (wasInRecovery && !focused.getClientRects().length) {
+      const destination = ['staffRegister', 'btnRetryStaff', 'btnLogin', 'btnReconnectLine',
+        'openScheduleInLine', 'viewList', 'btnRetry', 'btnMonth'].map($)
+        .find(element => !element.disabled && element.getClientRects().length);
+      destination?.focus({ preventScroll: true });
+    }
   }
 
   function updateModeBadge(data) {
@@ -1302,7 +1316,8 @@
   function downgradeToPublic_(issue) {
     state.staffIssue = issue;
     if (!state.full) {
-      syncModeBadge_();
+      // Render the final recovery action when the active staff check finishes.
+      if (!state.enriching) syncModeBadge_();
       return;
     }
 
@@ -1323,10 +1338,25 @@
   }
 
   function reconcileStaffSession_() {
-    if (!state.full || !displayedStaffToken || displayedStaffToken === currentToken()) return true;
+    const token = currentToken();
+    if (!state.full) {
+      if (state.staffIssue !== 'UNAUTHORIZED' || !token) return true;
+      state.staffIssue = '';
+      syncModeBadge_();
+      resumeStaffCheck_();
+      return false;
+    }
+    if (!displayedStaffToken || displayedStaffToken === token) return true;
     clearStaffCache_();
-    downgradeToPublic_('UNAUTHORIZED');
+    downgradeToPublic_(token ? '' : 'UNAUTHORIZED');
+    resumeStaffCheck_();
     return false;
+  }
+
+  function resumeStaffCheck_() {
+    if (!loadingMonth && state.currentData && !state.full && !state.enriching && !state.staffIssue) {
+      return enrichCurrentMonth_();
+    }
   }
 
   async function loadPublicFallback_(month, recheck = false) {
@@ -1346,8 +1376,9 @@
   // ถ้า LINE/roster/leave dependency สะดุด ต้องรักษา public calendar ที่ใช้งานได้ไว้
   async function enrichCurrentMonth_() {
     const month = state.month;
+    const token = currentToken();
 
-    if (!month || !currentToken()) {
+    if (!month || !token) {
       return;
     }
 
@@ -1364,7 +1395,7 @@
     try {
       const data = await fetchMonth(
         month,
-        { retryTransient: true }
+        { token, retryTransient: true }
       );
 
       // ผู้ใช้อาจเปลี่ยนเดือนไประหว่างรอ staff enrichment
@@ -1379,14 +1410,19 @@
       prefetchNeighbors(month);
     } catch (err) {
       if (seq === enrichmentSeq && state.month === month) {
-        if (err.code === 'STAFF_SESSION_CHANGED' && !currentToken()) state.staffIssue = 'UNAUTHORIZED';
-        else if (!state.staffIssue || state.staffIssue === 'CHECK_SLOW') state.staffIssue = staffIssue_(err.code);
+        const liveToken = currentToken();
+        if (err.code === 'STAFF_SESSION_CHANGED' && token !== liveToken) {
+          state.staffIssue = liveToken ? '' : 'UNAUTHORIZED';
+        } else if (!state.staffIssue || state.staffIssue === 'CHECK_SLOW') {
+          state.staffIssue = staffIssue_(err.code);
+        }
       }
     } finally {
       clearTimeout(slowTimer);
       if (seq === enrichmentSeq && state.enriching) {
         state.enriching = false;
         syncModeBadge_();
+        resumeStaffCheck_();
       }
     }
   }
@@ -1508,11 +1544,14 @@
       prefetchNeighbors(month);
     } catch (err) {
       if (!publicOnly && (token || !sessionValid)) {
+        const liveToken = currentToken();
+        const replaced = liveToken && (!sessionValid || token !== liveToken);
+        const issue = liveToken ? 'UNAVAILABLE' : 'UNAUTHORIZED';
         if (state.full) {
           clearStaffCache_();
-          downgradeToPublic_(currentToken() ? 'UNAVAILABLE' : 'UNAUTHORIZED');
-        } else if (!state.staffIssue) {
-          state.staffIssue = currentToken() ? 'UNAVAILABLE' : 'UNAUTHORIZED';
+          downgradeToPublic_(replaced ? '' : issue);
+        } else if (!state.staffIssue && !replaced) {
+          state.staffIssue = issue;
         }
         if (!state.currentData) await loadPublicFallback_(month, !!token && state.staffIssue === 'UNAVAILABLE');
         return;
@@ -1524,7 +1563,7 @@
       loadingMonth = false;
       updateNavState(false);
       syncModeBadge_();
-      if (!token && !publicOnly && !state.full && !state.staffIssue && currentToken()) enrichCurrentMonth_();
+      resumeStaffCheck_();
     }
   }
 
@@ -1820,19 +1859,14 @@
   window.addEventListener('focus', reconcileStaffSession_);
 
   $('btnReconnectLine').addEventListener('click', () => location.reload());
-  $('btnRetryStaff').addEventListener('click', async function () {
+  $('btnRetryStaff').addEventListener('click', function () {
     if (loadingMonth || state.enriching) return;
-    const hadFocus = document.activeElement === this;
     if (currentToken()) {
       clearStaffCache_();
-      await enrichCurrentMonth_();
-    } else {
-      state.staffIssue = 'UNAUTHORIZED';
-      syncModeBadge_();
+      return enrichCurrentMonth_();
     }
-    if (!hadFocus || (document.activeElement !== document.body && document.activeElement !== this)) return;
-    const destination = state.full ? $('viewList') : state.staffIssue === 'UNAUTHORIZED' ? $('btnLogin') : this;
-    destination.focus({ preventScroll: true });
+    state.staffIssue = 'UNAUTHORIZED';
+    syncModeBadge_();
   });
   $('btnLogin').addEventListener('click', function () {
     this.disabled = true;
