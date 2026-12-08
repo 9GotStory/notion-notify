@@ -175,6 +175,7 @@
   const state = {
     month: '',        // 'YYYY-MM' ที่กำลังดู
     today: '',        // 'yyyy-MM-dd' ตามเวลาท้องถิ่น
+    monthPrefetches: new Map(),
     cache: {},        // เก็บผลต่อเดือน เลื่อนไป-กลับไม่ต้องดึงซ้ำ
     viewMonths: null, // วงเดือนที่ดูได้ {back, fwd} ตามโหมด — null = ยังไม่มี response ใช้ค่าเริ่มต้นสาธารณะ
     deadToken: '',    // token ที่เซิร์ฟเวอร์ปฏิเสธไปแล้ว — ห้ามส่งซ้ำจนกว่า liff จะออกค่าใหม่ (ต่างค่า) มา
@@ -306,6 +307,9 @@
   function clearStaffCache_() {
     staffCacheVersion += 1;
     Object.keys(state.cache).filter(key => key.endsWith('_full')).forEach(key => delete state.cache[key]);
+    for (const key of state.monthPrefetches.keys()) {
+      if (key.endsWith('_full')) state.monthPrefetches.delete(key);
+    }
   }
 
   function staffSessionChanged_() {
@@ -451,7 +455,11 @@
 
         // เก็บตามระดับข้อมูลที่ได้รับ และเก็บเหตุผล auth ไว้เฉพาะผลของคำขอนั้น
         const { authCode, ...publicData } = data;
-        state.cache[cacheKey(month, data.full === true ? token : '')] = authCode ? publicData : data;
+        const responseKey = cacheKey(month, data.full === true ? token : '');
+        // ถ้าเปิดเดือนนั้นระหว่าง prefetch ให้เก็บผลจากคำขอของหน้าตารางที่มาทีหลัง
+        if (!options?.prefetch || !state.cache[responseKey]) {
+          state.cache[responseKey] = authCode ? publicData : data;
+        }
         if (token && data.full === false) rejectStaffAccess_(token, authCode);
         return data;
       } catch (error) {
@@ -723,26 +731,48 @@
       '</div>';
   }
 
-  function renderScheduleWeek(data) {
+  function weekDates_() {
     const reference = state.selectedDate || (state.today.startsWith(state.month) ? state.today : state.month + '-01');
     const sunday = new Date(reference + 'T00:00:00Z');
     sunday.setUTCDate(sunday.getUTCDate() - sunday.getUTCDay());
-    const cells = THAI_DAYS_SHORT.map((weekday, index) => {
+    return THAI_DAYS_SHORT.map((_, index) => {
       const day = new Date(sunday);
       day.setUTCDate(day.getUTCDate() + index);
-      const date = day.toISOString().slice(0, 10);
-      const available = date.startsWith(state.month + '-');
-      const selected = date === state.selectedDate;
-      const work = available && (data.items || []).some(item => item && item.date === date && !item.isBirthday);
-      const leave = available && state.full && (data.leaves || []).some(row => row && row.date === date);
-      const label = dayLabel(date) + (work ? ' มีงาน' : '') + (leave ? ' มีวันลา' : '') +
-        (available ? '' : ' อยู่นอกเดือนที่แสดง');
+      return day.toISOString().slice(0, 10);
+    });
+  }
+
+  function renderScheduleWeek(data) {
+    if (data.full && !reconcileStaffSession_()) return;
+    const token = state.full ? currentToken() : '';
+    let hasPending = false;
+    let hasUnavailable = false;
+    const cells = weekDates_().map((date, index) => {
+      const month = date.slice(0, 7);
+      const allowed = monthAllowed(month);
+      const monthData = !allowed ? null : month === state.month ? data : cachedMonthForView_(month, token);
+      const request = monthData || !allowed ? null : monthPrefetch_(month, token);
+      const pending = !monthData && allowed && (!request || !!request.promise);
+      const unavailable = !monthData && allowed && !pending;
+      hasPending ||= pending;
+      hasUnavailable ||= unavailable;
+      const work = monthData?.items?.some(item => item?.date === date && !item.isBirthday);
+      const leave = state.full && monthData?.leaves?.some(row => row?.date === date);
+      let label = dayLabel(date);
+      if (!allowed) label += ' อยู่นอกช่วงที่เปิดให้ดู';
+      else if (pending) label += ' กำลังโหลดข้อมูล';
+      else if (unavailable) label += ' โหลดข้อมูลไม่สำเร็จ';
+      else if (!work && !leave) label += state.full ? ' ไม่มีงานหรือวันลา' : ' ไม่มีรายการ';
+      if (work) label += ' มีงาน';
+      if (leave) label += ' มีวันลา';
       return '<button type="button" class="schedule-week-day" id="week-day-' + date + '" data-select-date="' + date +
-        '" aria-label="' + escapeHtml(label) + '" aria-pressed="' + selected + '"' +
-        (date === state.today ? ' aria-current="date"' : '') + (available ? '' : ' disabled') + '>' +
-        '<span aria-hidden="true">' + weekday + '</span><strong aria-hidden="true">' + day.getUTCDate() + '</strong>' +
+        '" aria-label="' + escapeHtml(label) + '" aria-pressed="' + (date === state.selectedDate) + '"' +
+        (date === state.today ? ' aria-current="date"' : '') + (allowed ? '' : ' disabled') + '>' +
+        '<span aria-hidden="true">' + THAI_DAYS_SHORT[index] + '</span><strong aria-hidden="true">' + Number(date.slice(-2)) + '</strong>' +
         '<span class="schedule-markers" aria-hidden="true">' +
           (work ? '<i class="schedule-marker"></i>' : '') + (leave ? '<i class="schedule-marker schedule-marker-leave"></i>' : '') +
+          (pending ? '<i class="schedule-marker schedule-marker-pending"></i>' : '') +
+          (unavailable ? '<i class="schedule-marker schedule-marker-unavailable"></i>' : '') +
         '</span></button>';
     }).join('');
 
@@ -751,7 +781,10 @@
     const scrollLeft = week.querySelector('.schedule-week-days')?.scrollLeft || 0;
     week.innerHTML = '<div class="schedule-week-days">' + cells + '</div>' +
       '<div class="schedule-legend"><span><i class="schedule-marker" aria-hidden="true"></i>งาน</span>' +
-      (state.full ? '<span><i class="schedule-marker schedule-marker-leave" aria-hidden="true"></i>วันลา</span>' : '') + '</div>';
+      (state.full ? '<span><i class="schedule-marker schedule-marker-leave" aria-hidden="true"></i>วันลา</span>' : '') +
+      (hasPending ? '<span><i class="schedule-marker schedule-marker-pending" aria-hidden="true"></i>กำลังโหลดข้อมูล</span>' : '') +
+      (hasUnavailable ? '<span><i class="schedule-marker schedule-marker-unavailable" aria-hidden="true"></i>โหลดข้อมูลไม่สำเร็จ</span>' : '') +
+      '</div>';
     const strip = week.querySelector('.schedule-week-days');
     if (strip) strip.scrollLeft = scrollLeft;
     if (focusedDay) $(focusedDay)?.focus({ preventScroll: true });
@@ -791,22 +824,19 @@
       const dots = (info && (info.work || info.leave))
         ? '<span class="flex gap-0.5 justify-center mt-1">' +
             (info.work ? '<span class="w-1.5 h-1.5 rounded-full ' + workDotClass + '" aria-hidden="true"></span>' : '') +
-            (info.leave ? '<span class="w-1.5 h-1.5 rounded-full ' + leaveDotClass + '" aria-hidden="true"></span>' : '') +
+            (info.leave ? '<span class="w-1.5 h-1.5 rotate-45 ' + leaveDotClass + '" aria-hidden="true"></span>' : '') +
           '</span>'
         : '<span class="mt-1 block h-1.5"></span>'; // วันว่าง/วันเกิดอย่างเดียวก็เว้นแถวจุดไว้ให้สูงเท่ากัน
       const btnStateClass = isSelected
         ? 'bg-brand text-white font-bold ring-2 ring-brand/30'
         : (isToday ? 'bg-brand-soft font-bold text-brand-strong' : 'hover:bg-slate-50 text-slate-800');
-      const ariaLabel = dayLabel(date) + (info ? ' มีรายการ' : '') + (isSelected ? ' กำลังเลือกอยู่' : '');
-      cells += (info || isSelected)
-        ? '<button id="cal-day-' + date + '" type="button" data-select-date="' + date + '" aria-pressed="' + (isSelected ? 'true' : 'false') + '"' +
-            (isSelected ? ' data-selected-date="true"' : '') +
-            ' aria-label="' + escapeHtml(ariaLabel) + '" ' +
-            'class="relative flex flex-col items-center justify-center rounded-control min-h-11 focus-visible:z-10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand ' +
-              btnStateClass + '">' +
-            num + dots + '</button>'
-        : '<div class="flex flex-col items-center justify-center min-h-11 text-slate-300' +
-            (isToday ? ' font-bold text-slate-500' : '') + '">' + num + dots + '</div>';
+      const status = info ? [info.work ? 'มีงาน' : '', info.leave ? 'มีวันลา' : ''].filter(Boolean).join(' ') : 'ไม่มีรายการ';
+      const ariaLabel = dayLabel(date) + ' ' + (status || 'มีรายการ') + (isSelected ? ' กำลังเลือกอยู่' : '');
+      cells += '<button id="cal-day-' + date + '" type="button" data-select-date="' + date + '" aria-pressed="' + isSelected + '"' +
+        (isToday ? ' aria-current="date"' : '') + (isSelected ? ' data-selected-date="true"' : '') +
+        ' aria-label="' + escapeHtml(ariaLabel) + '" ' +
+        'class="relative flex flex-col items-center justify-center rounded-control min-h-11 focus-visible:z-10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand ' +
+          btnStateClass + '">' + num + dots + '</button>';
     }
 
     const legendHtml =
@@ -817,7 +847,7 @@
         '</span>' +
         (state.full
           ? '<span data-legend-item="leave" class="inline-flex items-center gap-1.5">' +
-              '<span class="w-2 h-2 rounded-full bg-amber-500 shrink-0" aria-hidden="true"></span>' +
+              '<span class="w-2 h-2 rotate-45 bg-amber-500 shrink-0" aria-hidden="true"></span>' +
               '<span>ผู้ลาอนุมัติแล้ว</span>' +
             '</span>'
           : '') +
@@ -1315,6 +1345,7 @@
     const publicData = state.cache[cacheKey(state.month, '')];
     updateModeBadge(publicData || { full: false });
     if (publicData) {
+      prefetchNeighbors(state.month);
       renderMonth(publicData);
       updateNavState(loadingMonth);
     } else if (!loadingMonth) {
@@ -1375,8 +1406,8 @@
       state.enriching = false;
       if (!data.full) state.staffIssue = staffIssue_(data.authCode);
       updateModeBadge(data);
-      renderMonth(data);
       prefetchNeighbors(month);
+      renderMonth(data);
     } catch (err) {
       if (seq === enrichmentSeq && state.month === month) {
         if (err.code === 'STAFF_SESSION_CHANGED' && !currentToken()) state.staffIssue = 'UNAUTHORIZED';
@@ -1466,13 +1497,32 @@
     if (willOpen) renderMonthPicker();
   }
 
-  // โหลดเดือนก่อนหน้า/ถัดไปล่วงหน้าแบบเงียบๆ หลังแสดงผลเดือนปัจจุบันเสร็จ
-  // ให้กดไป-กลับได้ทันทีจาก cache (ล้มเหลวก็ไม่เป็นไร — กดปุ่มปกติจะดึงเอง)
+  function cachedMonthForView_(month, token) {
+    const data = state.cache[cacheKey(month, token)];
+    return data?.month === month && (!token || canShowStaffData_(data)) ? data : null;
+  }
+
+  function monthPrefetch_(month, token) {
+    const request = state.monthPrefetches.get(cacheKey(month, token));
+    return request?.token === token && (!token || request.version === staffCacheVersion) ? request : null;
+  }
+
+  // ใช้คำขอเดือนข้างเคียงชุดเดียวกับตัวชี้ในแถบสัปดาห์ และให้หน้าตารางโหลดต่อได้ระหว่างรอ
   function prefetchNeighbors(month) {
     const token = state.full ? currentToken() : '';
-    [shiftMonth(month, -1), shiftMonth(month, 1)].forEach(m => {
-      if (monthAllowed(m)) fetchMonth(m, { token }).catch(function () {});
-    });
+    for (const neighbor of [shiftMonth(month, -1), shiftMonth(month, 1)]) {
+      if (!monthAllowed(neighbor) || cachedMonthForView_(neighbor, token) || monthPrefetch_(neighbor, token)?.promise) continue;
+      const request = { token, version: staffCacheVersion, promise: fetchMonth(neighbor, { token, prefetch: true }) };
+      state.monthPrefetches.set(cacheKey(neighbor, token), request);
+      const finish = () => {
+        request.promise = null;
+        if (monthPrefetch_(neighbor, token) !== request || (state.full ? currentToken() : '') !== token) return;
+        if (state.currentData && neighbor !== state.month && weekDates_().some(date => date.startsWith(neighbor))) {
+          renderScheduleWeek(state.currentData);
+        }
+      };
+      request.promise.then(finish, finish);
+    }
   }
 
   async function loadMonth(month, { selection = '', publicOnly = false, refresh = false } = {}) {
@@ -1504,8 +1554,8 @@
       const data = await fetchMonth(month, { token, retryTransient: true });
       if (data.full && !canShowStaffData_(data)) throw staffSessionChanged_();
       updateModeBadge(data);
-      renderMonth(data);
       prefetchNeighbors(month);
+      renderMonth(data);
     } catch (err) {
       if (!publicOnly && (token || !sessionValid)) {
         if (state.full) {
@@ -1564,8 +1614,12 @@
     if (await connected) wakeLiffReady_();
   }
 
-  function browseMonth(offset) {
-    return loadMonth(shiftMonth(state.month, offset)).finally(() => $('btnMonth').focus({ preventScroll: true }));
+  function browseMonth(offset, focusMonth = true) {
+    if (loadingMonth || !reconcileStaffSession_()) return;
+    const month = shiftMonth(state.month, offset);
+    if (!monthAllowed(month)) return;
+    const load = loadMonth(month);
+    return focusMonth ? load.finally(() => $('btnMonth').focus({ preventScroll: true })) : load;
   }
   $('btnPrev').addEventListener('click', () => browseMonth(-1));
   $('btnNext').addEventListener('click', () => browseMonth(1));
@@ -1578,7 +1632,7 @@
       const monthBtn = $('btnMonth');
       if (monthBtn) monthBtn.focus();
     };
-    if (state.month !== targetMonth) {
+    if (state.month !== targetMonth || !state.currentData) {
       state.selectedDate = '';
       return loadMonth(targetMonth, { selection: 'today' }).then(finishJump);
     }
@@ -1595,10 +1649,12 @@
   $('btnRefresh').addEventListener('click', function () {
     return loadMonth(state.month, { selection: state.selectedDate, refresh: true });
   });
-  $('btnMonth').addEventListener('click', function () { toggleMonthPicker(); });
+  $('btnMonth').addEventListener('click', function () {
+    if (reconcileStaffSession_()) toggleMonthPicker();
+  });
   $('monthPicker').addEventListener('click', function (e) {
     const btn = e.target.closest('[data-month]');
-    if (!btn) return;
+    if (!btn || loadingMonth || !reconcileStaffSession_() || !monthAllowed(btn.dataset.month)) return;
     toggleMonthPicker(false);
     if (btn.dataset.month !== state.month) {
       return loadMonth(btn.dataset.month).finally(function () {
@@ -1658,10 +1714,20 @@
   $('btnMiniCalToggle').addEventListener('click', () => setMiniCalOpen_(!state.miniCalOpen));
   $('scheduleWeek').addEventListener('click', function (e) {
     const button = e.target.closest('[data-select-date]');
-    if (!button || button.disabled) return;
-    state.selectedDate = button.dataset.selectDate;
+    if (!button || button.disabled || loadingMonth || !reconcileStaffSession_()) return;
+    const date = button.dataset.selectDate;
+    const month = date.slice(0, 7);
+    if (!monthAllowed(month)) return;
+    const focusDay = () => {
+      const active = document.activeElement;
+      if (active && active !== button && active !== document.body && active.id !== button.id) return;
+      const destination = !state.currentData ? $('btnRetry') : ($('week-day-' + state.selectedDate) || $('btnMonth'));
+      destination.focus({ preventScroll: true });
+    };
+    if (month !== state.month) return loadMonth(month, { selection: date }).then(focusDay);
+    state.selectedDate = date;
     renderMonth(state.currentData);
-    $('week-day-' + state.selectedDate)?.focus({ preventScroll: true });
+    focusDay();
   });
   $('miniCal').addEventListener('click', function (e) {
     const dateBtn = e.target.closest('[data-select-date]');
@@ -1776,7 +1842,7 @@
     if (Math.abs(dx) < SWIPE_MIN_PX || Math.abs(dx) < Math.abs(dy) * 1.5) return;
     const forward = dx < 0;
     if ($(forward ? 'btnNext' : 'btnPrev').disabled) return;
-    loadMonth(shiftMonth(state.month, forward ? 1 : -1));
+    browseMonth(forward ? 1 : -1, false);
   }, { passive: true });
   function clearSearch_() {
     state.query = '';

@@ -523,7 +523,7 @@ function checkScheduleFilterContracts() {
     "names.indexOf(state.viewer) !== -1 || names.indexOf('ทุกคน') !== -1",
     'row.name === state.viewer',
     'function prefetchNeighbors(month)',
-    'if (monthAllowed(m)) fetchMonth(m, { token })',
+    'promise: fetchMonth(neighbor, { token, prefetch: true })',
   ];
   const pageMissing = pageRequired.filter(value => !page.includes(value));
   if (pageMissing.length) {

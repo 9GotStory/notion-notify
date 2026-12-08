@@ -192,6 +192,15 @@
 .schedule-legend span:first-child { gap: .4375rem; color: var(--schedule-pine); font-weight: 500; }
 .schedule-legend span:last-child:not(:first-child) { gap: .5rem; color: var(--schedule-muted); }
 .schedule-legend .schedule-marker { width: .71875rem; height: .71875rem; }
+.schedule-marker.schedule-marker-pending {
+  border: 1.5px solid currentColor;
+  background: transparent;
+}
+.schedule-marker.schedule-marker-unavailable {
+  height: .125rem;
+  border-radius: 0;
+  background: currentColor;
+}
 .schedule-search { position: relative; flex: 1 1 12rem; min-width: 0; }
 .schedule-search > .schedule-icon {
   position: absolute;

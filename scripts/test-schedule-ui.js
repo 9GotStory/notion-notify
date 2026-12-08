@@ -283,6 +283,7 @@ async function run() {
 
   function resetScheduleState() {
     ui.state.staffIssue = '';
+    ui.state.monthPrefetches.clear();
     ui.state.liffReady = false;
     ui.state.deadToken = '';
     ui.state.cache = {};
