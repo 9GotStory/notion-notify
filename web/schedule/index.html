@@ -790,9 +790,9 @@
     if (focusedDay) $(focusedDay)?.focus({ preventScroll: true });
   }
 
-  // ปฏิทินย่อของเดือนที่ดู: จุดเขียว = งานตามตาราง / จุดอำพัน = ผู้ลาอนุมัติแล้ว (เฉพาะ Staff View)
+  // ปฏิทินย่อของเดือนที่ดู: จุดเขียวแทนงาน และสี่เหลี่ยมอำพันแทนวันลาใน Staff View
   // พับไว้บนมือถือหลังแถบสรุปรายเดือน (aria-expanded) และกางค้างบน desktop (lg:block)
-  function renderMiniCalendar(byDate, leavesByDate, dates) {
+  function renderMiniCalendar(byDate, leavesByDate, dates, datesWithEntries) {
     const [y, m] = state.month.split('-').map(Number);
     const firstDow = new Date(Date.UTC(y, m - 1, 1)).getUTCDay(); // 0 = อาทิตย์ (คอลัมน์แรก)
     const daysInMonth = new Date(Date.UTC(y, m, 0)).getUTCDate();
@@ -830,8 +830,10 @@
       const btnStateClass = isSelected
         ? 'bg-brand text-white font-bold ring-2 ring-brand/30'
         : (isToday ? 'bg-brand-soft font-bold text-brand-strong' : 'hover:bg-slate-50 text-slate-800');
-      const status = info ? [info.work ? 'มีงาน' : '', info.leave ? 'มีวันลา' : ''].filter(Boolean).join(' ') : 'ไม่มีรายการ';
-      const ariaLabel = dayLabel(date) + ' ' + (status || 'มีรายการ') + (isSelected ? ' กำลังเลือกอยู่' : '');
+      const markers = [info?.work ? 'มีงาน' : '', info?.leave ? 'มีวันลา' : ''].filter(Boolean).join(' ');
+      const noMatches = datesWithEntries.has(date) ? 'ไม่มีรายการที่ตรงกับตัวกรอง' : 'ไม่มีรายการ';
+      const status = info ? (markers || 'มีรายการ') : noMatches;
+      const ariaLabel = dayLabel(date) + ' ' + status + (isSelected ? ' กำลังเลือกอยู่' : '');
       cells += '<button id="cal-day-' + date + '" type="button" data-select-date="' + date + '" aria-pressed="' + isSelected + '"' +
         (isToday ? ' aria-current="date"' : '') + (isSelected ? ' data-selected-date="true"' : '') +
         ' aria-label="' + escapeHtml(ariaLabel) + '" ' +
@@ -1222,8 +1224,17 @@
 
   function renderMiniCalendarFromData_(data, prebuilt) {
     if (data.full && !reconcileStaffSession_()) return;
-    const { itemsByDate, leavesByDate, dates } = prebuilt || buildDayBuckets_(data);
-    renderMiniCalendar(itemsByDate, leavesByDate, dates);
+    const { filtering, itemsByDate, leavesByDate, dates } = prebuilt || buildDayBuckets_(data);
+    const datesWithEntries = new Set();
+    if (filtering) {
+      for (const item of data.items || []) {
+        if (item && (state.full || !item.isBirthday)) datesWithEntries.add(item.date);
+      }
+      if (state.full) {
+        for (const row of data.leaves || []) if (row) datesWithEntries.add(row.date);
+      }
+    }
+    renderMiniCalendar(itemsByDate, leavesByDate, dates, datesWithEntries);
   }
 
   function renderMonth(data) {
@@ -1323,6 +1334,12 @@
     renderFilterChips_(data);
   }
 
+  function renderLoadedMonth_(data) {
+    updateModeBadge(data);
+    prefetchNeighbors(state.month);
+    renderMonth(data);
+  }
+
   function rejectStaffAccess_(token, code) {
     if (code === 'UNAUTHORIZED') state.deadToken = token;
     clearStaffCache_();
@@ -1342,14 +1359,14 @@
     toggleMonthPicker(false);
     $('monthPickerItems').innerHTML = '';
 
-    const publicData = state.cache[cacheKey(state.month, '')];
-    updateModeBadge(publicData || { full: false });
-    if (publicData) {
-      prefetchNeighbors(state.month);
-      renderMonth(publicData);
+    const publicData = cachedMonthForView_(state.month, '');
+    if (publicData?.viewMonths) state.viewMonths = publicData.viewMonths;
+    if (publicData && monthAllowed(state.month)) {
+      renderLoadedMonth_(publicData);
       updateNavState(loadingMonth);
-    } else if (!loadingMonth) {
-      loadPublicFallback_(state.month);
+    } else {
+      updateModeBadge({ full: false });
+      if (!loadingMonth) loadPublicFallback_(state.month);
     }
   }
 
@@ -1405,9 +1422,7 @@
       if (data.full && !canShowStaffData_(data)) throw staffSessionChanged_();
       state.enriching = false;
       if (!data.full) state.staffIssue = staffIssue_(data.authCode);
-      updateModeBadge(data);
-      prefetchNeighbors(month);
-      renderMonth(data);
+      renderLoadedMonth_(data);
     } catch (err) {
       if (seq === enrichmentSeq && state.month === month) {
         if (err.code === 'STAFF_SESSION_CHANGED' && !currentToken()) state.staffIssue = 'UNAUTHORIZED';
@@ -1516,6 +1531,7 @@
       state.monthPrefetches.set(cacheKey(neighbor, token), request);
       const finish = () => {
         request.promise = null;
+        if (!reconcileStaffSession_()) return;
         if (monthPrefetch_(neighbor, token) !== request || (state.full ? currentToken() : '') !== token) return;
         if (state.currentData && neighbor !== state.month && weekDates_().some(date => date.startsWith(neighbor))) {
           renderScheduleWeek(state.currentData);
@@ -1553,9 +1569,7 @@
     try {
       const data = await fetchMonth(month, { token, retryTransient: true });
       if (data.full && !canShowStaffData_(data)) throw staffSessionChanged_();
-      updateModeBadge(data);
-      prefetchNeighbors(month);
-      renderMonth(data);
+      renderLoadedMonth_(data);
     } catch (err) {
       if (!publicOnly && (token || !sessionValid)) {
         if (state.full) {
@@ -1624,7 +1638,8 @@
   $('btnPrev').addEventListener('click', () => browseMonth(-1));
   $('btnNext').addEventListener('click', () => browseMonth(1));
   $('btnToday').addEventListener('click', function () {
-    const targetMonth = todayMonth();
+    const today = todayStr();
+    const targetMonth = today.slice(0, 7);
     toggleMonthPicker(false);
     const finishJump = function () {
       const todayEl = state.today ? document.getElementById('d-' + state.today) : null;
@@ -1636,8 +1651,9 @@
       state.selectedDate = '';
       return loadMonth(targetMonth, { selection: 'today' }).then(finishJump);
     }
-    if (state.selectedDate !== state.today) {
-      state.selectedDate = state.today;
+    if (state.selectedDate !== today || state.today !== today) {
+      state.today = today;
+      state.selectedDate = today;
       if (state.currentData) renderMonth(state.currentData);
       else syncTodayButton_();
     }
@@ -1710,7 +1726,7 @@
       }
     }
   });
-  // แตะวันที่มีรายการในปฏิทินย่อ = ไฮไลต์และกรองลิสต์เฉพาะวันนั้น (แตะซ้ำเพื่อยกเลิก)
+  // เลือกวันจากแถบสัปดาห์หรือปฏิทินย่อเพื่อเปิดวาระของวันนั้น
   $('btnMiniCalToggle').addEventListener('click', () => setMiniCalOpen_(!state.miniCalOpen));
   $('scheduleWeek').addEventListener('click', function (e) {
     const button = e.target.closest('[data-select-date]');

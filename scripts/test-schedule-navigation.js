@@ -121,6 +121,19 @@ async page => {
   await page.getByRole('button', { name: 'กลับไปวันนี้' }).click();
   await heading(publicTask).waitFor();
 
+  await page.getByRole('searchbox').fill('คำค้นที่ไม่มีในตาราง');
+  await calendar.getByRole('button', { name: /วันอังคาร.*1 ก.ย.*ไม่มีรายการที่ตรงกับตัวกรอง/ }).waitFor();
+  await calendar.getByRole('button', { name: /วันอาทิตย์.*20 ก.ย.*ไม่มีรายการ$/ }).waitFor();
+  await page.getByRole('button', { name: 'ล้างคำค้นหา' }).click();
+
+  await calendar.getByRole('button', { name: /วันอาทิตย์.*20 ก.ย./ }).click();
+  await page.clock.setFixedTime(new Date('2026-09-01T17:30:00Z'));
+  await page.getByRole('button', { name: 'กลับไปวันนี้' }).click();
+  await heading('วันนี้ · 2 ก.ย. 2569').waitFor();
+  await page.clock.setFixedTime(new Date('2026-08-31T17:30:00Z'));
+  await page.goto(entry);
+  await heading(publicTask).waitFor();
+
   await chooseMonth(now, 'สิงหาคม 2569');
   await heading('งานวันอาทิตย์').waitFor();
   if (await week.getByRole('button', { pressed: true }).count()) {
@@ -188,21 +201,20 @@ async page => {
   }
 
   const lateStaffAugust = holdAugust(true);
+  const freshPublicAugust = page.waitForResponse(response => response.url() === api &&
+    response.request().postDataJSON().month === '2026-08' && !response.request().postDataJSON().accessToken);
   await page.setViewportSize({ width: 360, height: 680 });
   await page.goto(entry);
   await lateStaffAugust.requested;
   await day(/วันอาทิตย์.*30 ส.ค.*กำลังโหลด/).waitFor();
-  await page.evaluate(() => {
-    window.syntheticStaffToken = '';
-    window.dispatchEvent(new Event('focus'));
-  });
-  await badge.getByText('มุมมองทั่วไป', { exact: true }).waitFor();
+  await (await freshPublicAugust).finished();
+  await page.evaluate(() => { window.syntheticStaffToken = ''; });
   const lateStaffResponse = page.waitForResponse(response =>
     response.url() === api && response.request().postDataJSON().month === '2026-08' &&
     response.request().postDataJSON().accessToken === token);
   lateStaffAugust.release();
   await (await lateStaffResponse).finished();
-  await page.evaluate(() => new Promise(requestAnimationFrame));
+  await badge.getByText('มุมมองทั่วไป', { exact: true }).waitFor();
   await heading(publicTask).waitFor();
   await day(/วันอาทิตย์.*30 ส.ค.*มีงาน/).waitFor();
   if (await day(/มีวันลา/).count() || await week.getByText('วันลา', { exact: true }).count()) {

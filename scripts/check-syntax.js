@@ -636,7 +636,7 @@ function checkScheduleUxContracts() {
   const page = fs.readFileSync(path.join(root, pageFile), 'utf8');
   const required = [
     'id="miniCal"',
-    'function renderMiniCalendar(byDate, leavesByDate, dates)',
+    'function renderMiniCalendar(byDate, leavesByDate, dates, datesWithEntries)',
     'data-mini-cal-toggle="true"',
     'data-mini-cal-legend="true"',
     "$('btnMiniCalToggle').addEventListener('click'",
