@@ -107,6 +107,48 @@ fs.readdirSync(sourceDir)
 const result = vm.runInContext('runUnitTests()', context);
 if (!result || result.failed !== 0) process.exitCode = 1;
 
+vm.runInContext(`(function () {
+  const cache = new Map();
+  const formatDate = Utilities.formatDate;
+  const stubs = {
+    Utilities: { ...Utilities, formatDate: (date, zone, pattern) =>
+      pattern === 'yyyy-MM' ? '2026-12' : formatDate(date, zone, pattern) },
+    CacheService: { getScriptCache: () => ({ get: key => cache.get(key), put: (key, value) => cache.set(key, value) }) },
+    verifyLineToken_: () => ({ userId: 'U_SUBMITTER' }),
+    readStaffRoster_: createTestRoster_,
+    getSettings_: () => ({ notion_database_id: 'fixture-schedule', leave_database_id: 'fixture-leave' }),
+    resolveDataSourceId_: id => id,
+    queryNotionPages_: () => [{ properties: {
+      [PROPS_NOTION.title]: { title: [{ plain_text: 'ตรวจเยี่ยมหลายวัน' }] },
+      [PROPS_NOTION.date]: { date: { start: '2026-12-08T14:00:00+07:00', end: '2026-12-09T16:00:00+07:00' } },
+      [PROPS_NOTION.assignee]: { multi_select: [{ name: 'สมศักดิ์' }] },
+    } }],
+    getApprovedLeavesForRange_: () => [
+      { firstName: 'สมศักดิ์', start: '2026-12-08', period: 'ครึ่งวันเช้า', leaveType: 'ลาพักผ่อน' },
+    ],
+    readHolidaySet_: () => new Set(),
+  };
+  const originals = Object.fromEntries(Object.keys(stubs).map(key => [key, globalThis[key]]));
+  Object.assign(globalThis, stubs);
+  try {
+    const staff = handleApiRequest_({ apiAction: 'schedule', month: '2026-12', accessToken: 'synthetic-schedule-session' });
+    assertTrue_(staff.ok && staff.full, 'Expected the Staff View schedule');
+    assertEqual_(staff.items.map(row => row.date).join(','), '2026-12-08,2026-12-09');
+    assertEqual_(staff.leaves[0].period, 'ครึ่งวันเช้า');
+    assertEqual_(staff.items[0].time, '14:00–16:00');
+    assertEqual_((staff.items[0].assigneesOnLeave || []).join(','), 'สมศักดิ์');
+    assertFalse_('assigneesOnLeave' in staff.items[1], 'Conflict must stay on the affected Schedule Day');
+    const publicView = handleApiRequest_({ apiAction: 'schedule', month: '2026-12' });
+    assertTrue_(publicView.ok && !publicView.full, 'Expected the Public View schedule after the authorized read');
+    assertEqual_(publicView.items.map(row => row.date).join(','), '2026-12-08,2026-12-09');
+    assertFalse_(publicView.items.some(row => 'assigneesOnLeave' in row || 'assignees' in row));
+    assertEqual_(publicView.leaves.length, 0);
+    console.log('PASS testSchedulePerDayConflictProjection');
+  } finally {
+    Object.assign(globalThis, originals);
+  }
+})()`, context);
+
 const webappContext = vm.createContext({ console, Utilities: { formatDate } });
 const webappSource = fs.readFileSync(path.resolve(__dirname, '../apps/webapp/WebApp.gs'), 'utf8');
 vm.runInContext(webappSource, webappContext, { filename: 'WebApp.gs' });
