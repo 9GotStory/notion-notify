@@ -76,7 +76,7 @@
               <div id="monthPickerItems"></div>
             </div>
           </div>
-          <button id="btnRefresh" type="button" aria-label="รีเฟรชตารางงาน"><span>อัปเดตตาราง</span></button>
+          <button id="btnRefresh" type="button" aria-label="รีเฟรชตารางงาน"><span id="refreshLabel">อัปเดตตาราง</span></button>
         </div>
         <button id="btnToday" type="button" class="hidden mt-2 ui-btn-soft">กลับไปวันนี้</button>
       </nav>
@@ -113,6 +113,10 @@
 
     <main id="scheduleMain" class="schedule-main" tabindex="-1">
       <p id="searchResultStatus" class="sr-only" role="status"></p>
+      <div id="viewStale" class="hidden ui-alert ui-alert-warning mb-3 flex flex-wrap items-center justify-between gap-2">
+        <p role="status">อัปเดตตารางงานไม่สำเร็จ กำลังแสดงข้อมูลเดิม</p>
+        <button id="btnRetryRefresh" type="button" class="ui-btn-secondary">ลองอัปเดตอีกครั้ง</button>
+      </div>
       <section id="viewList" tabindex="-1" aria-label="รายการตารางงาน"></section>
 
       <!-- สถานะกำลังโหลด (3 skeleton cards รองรับ prefers-reduced-motion) และผิดพลาด -->
@@ -150,8 +154,10 @@
         </div>
       </div>
       <div id="viewError" class="hidden ui-card py-12 px-4 text-center">
-        <div class="text-3xl mb-3" aria-hidden="true">😟</div>
-        <p id="errorMessage" class="text-red-700 font-medium mb-5 px-4"></p>
+        <div role="alert">
+          <h2 class="font-semibold text-slate-900">โหลดตารางงานไม่สำเร็จ</h2>
+          <p id="errorMessage" class="mt-2 mb-5 text-sm text-slate-700"></p>
+        </div>
         <button id="btnRetry" type="button" class="ui-btn-primary">ลองใหม่</button>
       </div>
     </main>
@@ -197,10 +203,11 @@
   };
   let enrichmentSeq = 0;
   let enrichingToken = '';
-  let loadingMonth = null; // The current foreground read, or null when idle.
+  let activeScheduleLoad = null; // Current navigation or refresh. Only that read can replace the agenda.
   let staffCacheVersion = 0;
   let displayedStaffToken = '';
   const staffCredentials = new WeakMap();
+  const staleScheduleData = new WeakSet();
 
   function icon(name) {
     return '<svg class="schedule-icon" aria-hidden="true"><use href="../assets/schedule-icons.svg#schedule-icon-' + name + '"/></svg>';
@@ -357,7 +364,7 @@
   async function fetchMonth(month, options) {
     const token = options?.token ?? currentToken();
     const cached = state.cache[cacheKey(month, token)];
-    if (cached && (!token || canShowStaffData_(cached))) return cached;
+    if (!options?.refresh && cached && (!token || canShowStaffData_(cached))) return cached;
 
     const version = staffCacheVersion;
     const retryTransient =
@@ -430,6 +437,7 @@
           reconcileStaffSession_();
           throw staffSessionChanged_();
         }
+        const supersededRefresh = options?.load?.inPlace && activeScheduleLoad !== options.load;
         if (
           !res.ok ||
           !data ||
@@ -444,20 +452,28 @@
           if (data && data.code) {
             error.code = data.code;
           }
+          if (data?.authCode) error.authCode = data.authCode;
 
           if (!res.ok) {
             error.status = res.status;
           }
 
-          if (token && (res.status === 401 || res.status === 403 ||
-              error.code === 'UNAUTHORIZED' || error.code === 'UNREGISTERED')) {
-            const code = error.code === 'UNREGISTERED' ? error.code : 'UNAUTHORIZED';
-            rejectStaffAccess_(token, code);
+          const authCode = data?.authCode || error.code;
+          if (token && (res.status === 401 || res.status === 403 || isStaffAccessDenied_(authCode))) {
+            const code = authCode === 'UNREGISTERED' ? authCode : 'UNAUTHORIZED';
+            const stalePublic = !supersededRefresh && options?.load?.inPlace && !!data?.authCode;
+            rejectStaffAccess_(token, code, stalePublic);
           }
           throw error;
         }
 
         if (data.full === true && !token) throw staffSessionChanged_();
+        if (supersededRefresh) {
+          if (token && data.full === false && isStaffAccessDenied_(data.authCode)) {
+            rejectStaffAccess_(token, data.authCode);
+          }
+          return data;
+        }
         if (data.full === true) staffCredentials.set(data, { token, version });
 
         // เก็บตามระดับข้อมูลที่ได้รับ และเก็บเหตุผล auth ไว้เฉพาะผลของคำขอนั้น
@@ -473,6 +489,8 @@
         const canRetry =
           retryTransient &&
           attempt < maxAttempts &&
+          (!options?.load || activeScheduleLoad === options.load) &&
+          (!token || staffRequestCurrent_(token, version)) &&
           isRetryableScheduleError_(error);
 
         if (!canRetry) {
@@ -484,6 +502,7 @@
             attempt - 1
           ]
         );
+        if (options?.load && activeScheduleLoad !== options.load) throw error;
       }
     }
 
@@ -497,6 +516,7 @@
   function showStatus(which) {
     $('viewLoading').classList.toggle('hidden', which !== 'loading');
     $('viewError').classList.toggle('hidden', which !== 'error');
+    syncStaleStatus_(which === 'none');
     // ซ่อนรายการเดิมและแถบตัวกรองตอนโหลด/ผิดพลาด — กันเนื้อหาหรือตัวเลขเดือนเก่าค้างปนกับสถานะใหม่
     $('filterControls').classList.toggle('hidden', which !== 'none');
     syncMiniCalendar_(which === 'none');
@@ -504,6 +524,10 @@
     $('viewList').classList.toggle('hidden', which !== 'none');
     if (which === 'none') $('viewList').innerHTML = '';
     else $('searchResultStatus').textContent = '';
+  }
+
+  function syncStaleStatus_(loaded = true) {
+    $('viewStale').classList.toggle('hidden', !loaded || !staleScheduleData.has(state.currentData));
   }
 
   function syncMiniCalendar_(loaded) {
@@ -517,10 +541,13 @@
     return state.viewMonths || { back: MONTH_BACK, fwd: MONTH_FWD };
   }
 
-  // สถานะปุ่มนำทาง: ปิดทุกปุ่มระหว่างโหลด (กันกดซ้อน — กดเลือกเดือนใหม่ระหว่างโหลดเดิม
-  // แล้ว response ช้าของเดือนเก่ามาทับ render ทีหลังได้) และปิดปุ่มที่ชนขอบเขตเดือนอยู่แล้ว
-  function updateNavState(readPending) {
-    const loading = !!readPending;
+  function isLoadingSchedule_() {
+    return !!activeScheduleLoad && !activeScheduleLoad.inPlace;
+  }
+
+  function updateNavState() {
+    const loading = isLoadingSchedule_();
+    const refreshing = !!activeScheduleLoad?.inPlace;
     const bounds = viewBounds();
     const atOldest = monthDiff(todayMonth(), state.month) <= bounds.back;
     const atNewest = monthDiff(todayMonth(), state.month) >= bounds.fwd;
@@ -528,7 +555,11 @@
     $('btnNext').disabled = loading || atNewest;
     $('btnMonth').disabled = loading;
     $('btnRefresh').disabled = loading;
-    $('btnRetryStaff').disabled = loading;
+    $('btnRefresh').setAttribute('aria-disabled', String(refreshing));
+    $('btnRefresh').setAttribute('aria-busy', String(refreshing));
+    $('refreshLabel').textContent = refreshing ? 'กำลังอัปเดต…' : 'อัปเดตตาราง';
+    $('btnRetryRefresh').setAttribute('aria-disabled', String(refreshing));
+    $('btnRetryStaff').disabled = !!activeScheduleLoad;
     $('btnToday').disabled = loading;
     if ($('searchInput')) $('searchInput').disabled = loading;
   }
@@ -1300,8 +1331,12 @@
   };
   const STAFF_ACCESS_WAIT_MS = 5000;
 
+  function isStaffAccessDenied_(code) {
+    return code === 'UNAUTHORIZED' || code === 'UNREGISTERED';
+  }
+
   function staffIssue_(code) {
-    return code === 'UNAUTHORIZED' || code === 'UNREGISTERED' ? code : 'UNAVAILABLE';
+    return isStaffAccessDenied_(code) ? code : 'UNAVAILABLE';
   }
 
   function syncModeBadge_() {
@@ -1328,12 +1363,13 @@
     const wasInRecovery = focused?.closest?.('#loginCta');
     const issue = state.staffIssue;
     const reconnect = ['LIFF_SLOW', 'LIFF_UNAVAILABLE', 'CHECK_SLOW'].includes(issue);
-    const canRetry = !state.enriching && ['UNAVAILABLE', 'UNREGISTERED'].includes(issue);
+    const canRetry = !state.full && !state.enriching && ['UNAVAILABLE', 'UNREGISTERED'].includes(issue);
     const needsSignIn = state.liffReady && !currentToken();
     const showRecovery = reconnect || canRetry || (!state.enriching && needsSignIn);
+    const showStaffWarning = state.full && issue === 'UNAVAILABLE';
     $('staffPrompt').textContent = STAFF_PROMPTS[issue] || 'เจ้าหน้าที่เข้าสู่ระบบ LINE เพื่อดูผู้รับผิดชอบและผู้ลา';
-    $('loginCta').classList.toggle('hidden', state.full || !showRecovery);
-    $('btnLogin').classList.toggle('hidden', reconnect || canRetry);
+    $('loginCta').classList.toggle('hidden', !(showStaffWarning || (!state.full && showRecovery)));
+    $('btnLogin').classList.toggle('hidden', showStaffWarning || reconnect || canRetry);
     $('btnReconnectLine').classList.toggle('hidden', !reconnect);
     $('btnRetryStaff').classList.toggle('hidden', !canRetry);
     $('staffRegister').classList.toggle('hidden', issue !== 'UNREGISTERED');
@@ -1373,14 +1409,14 @@
     renderMonth(data);
   }
 
-  function rejectStaffAccess_(token, code) {
+  function rejectStaffAccess_(token, code, stalePublic = false) {
     if (code === 'UNAUTHORIZED') state.deadToken = token;
-    if (state.full && loadingMonth?.token === token) loadingMonth = null;
+    if (state.full && activeScheduleLoad?.token === token) activeScheduleLoad = null;
     clearStaffCache_();
-    downgradeToPublic_(staffIssue_(code));
+    downgradeToPublic_(staffIssue_(code), stalePublic);
   }
 
-  function downgradeToPublic_(issue) {
+  function downgradeToPublic_(issue, stale = false) {
     state.staffIssue = issue;
     if (!state.full) {
       // Render the final recovery action when the active staff check finishes.
@@ -1394,13 +1430,20 @@
     toggleMonthPicker(false);
     $('monthPickerItems').innerHTML = '';
 
-    const publicData = cachedMonthForView_(state.month, '');
-    if (publicData && monthAllowed(state.month)) {
+    const publicMonth = monthAllowed(state.month) ? state.month : todayMonth();
+    const publicData = cachedMonthForView_(publicMonth, '');
+    if (publicData && stale) staleScheduleData.add(publicData);
+    if (publicData && publicMonth === state.month) {
       renderLoadedMonth_(publicData);
-      updateNavState(loadingMonth);
+      updateNavState();
     } else {
       updateModeBadge({ full: false });
-      if (!loadingMonth) loadPublicFallback_(state.month);
+      if (!activeScheduleLoad) {
+        const restoreFocus = document.activeElement === $('scheduleMain');
+        loadPublicFallback_(state.month).then(current => {
+          if (restoreFocus && current !== false) focusScheduleRecovery_();
+        });
+      }
     }
   }
 
@@ -1420,7 +1463,7 @@
     }
     if (!displayedStaffToken || displayedStaffToken === token) return true;
     // An old foreground staff read must not keep the public recovery waiting.
-    if (loadingMonth?.token) loadingMonth = null;
+    if (activeScheduleLoad?.token) activeScheduleLoad = null;
     clearStaffCache_();
     downgradeToPublic_(token ? '' : 'UNAUTHORIZED');
     resumeStaffCheck_();
@@ -1436,7 +1479,7 @@
   }
 
   function resumeStaffCheck_() {
-    if (!loadingMonth && state.currentData && !state.full && !state.enriching && !state.staffIssue) {
+    if (!activeScheduleLoad && state.currentData && !state.full && !state.enriching && !state.staffIssue) {
       return enrichCurrentMonth_();
     }
   }
@@ -1514,7 +1557,7 @@
     state.liffReady = true;
     state.staffIssue = '';
 
-    if (loadingMonth) return;
+    if (activeScheduleLoad) return;
     if (state.month && currentToken()) {
       // เข้า background Staff View enrichment ทันทีโดยไม่สลับ badge/loginCta สองจังหวะ
       return enrichCurrentMonth_();
@@ -1619,34 +1662,51 @@
     if (focused?.closest?.('#monthPicker, #scheduleWeek, #btnToday')) {
       $('scheduleMain').focus({ preventScroll: true });
     }
-    const load = { token: '' };
-    loadingMonth = load;
+    const load = { token: '', inPlace: false };
+    activeScheduleLoad = load;
     const resumeEnrichment = state.enriching && !state.full;
     const sessionValid = reconcileStaffSession_();
-    const needsRecheck = state.staffIssue === 'UNAVAILABLE' || state.staffIssue === 'UNREGISTERED';
+    const needsRecheck = !state.full && (state.staffIssue === 'UNAVAILABLE' || state.staffIssue === 'UNREGISTERED');
     const token = publicOnly || resumeEnrichment || !sessionValid || needsRecheck ? '' : currentToken();
     load.token = token;
-    if (refresh) delete state.cache[cacheKey(month, token)];
     state.today = todayStr(); // คำนวณใหม่ทุกครั้ง — เปิดค้างข้ามเที่ยงคืนแล้วป้าย "วันนี้"/จุด scroll ต้องตามเวลาจริง
-    state.month = month;
-    state.showPastDays = false;
-    state.selectedDate = selection === 'today' ? state.today : selection;
-    state.expandedCards.clear();
-    state.currentData = null;
-    syncSearchControls_();
     cancelStaffCheck_();
     toggleMonthPicker(false);
-    $('monthLabel').textContent = monthLabel(month);
-    syncTodayButton_();
-    updateNavState(true); // ปุ่มทุกปุ่มหรี่ลงทันทีที่เริ่มโหลด — เห็นชัดว่าคำสั่งถูกรับแล้ว
-    showStatus('loading');
+    load.inPlace = refresh && state.currentData?.month === month;
+    if (!load.inPlace) {
+      state.month = month;
+      state.showPastDays = false;
+      state.selectedDate = selection === 'today' ? state.today : selection;
+      state.expandedCards.clear();
+      state.currentData = null;
+      syncSearchControls_();
+      $('monthLabel').textContent = monthLabel(month);
+      syncTodayButton_();
+      showStatus('loading');
+    }
+    updateNavState();
     try {
-      const data = await fetchMonth(month, { token, retryTransient: true });
-      if (loadingMonth !== load) return false;
+      const data = await fetchMonth(month, { token, retryTransient: true, refresh, load });
+      if (activeScheduleLoad !== load) return false;
       if (data.full && !canShowStaffData_(data)) throw staffSessionChanged_();
+      const active = document.activeElement;
+      const restoreFocus = load.inPlace && active?.closest?.('#viewList, #miniCal, #scheduleWeek, #filterChips');
+      if (load.inPlace) state.expandedCards.clear();
       renderLoadedMonth_(data);
+      if (restoreFocus && !active.isConnected && document.activeElement === document.body) {
+        const replacement = active.id && $(active.id);
+        (replacement || $('viewList')).focus({ preventScroll: true });
+      }
     } catch (err) {
-      if (loadingMonth !== load) return false;
+      if (activeScheduleLoad !== load) return false;
+      reconcileStaffSession_();
+      if (activeScheduleLoad !== load) return false;
+      if (load.inPlace && state.currentData && (isRetryableScheduleError_(err) || err.authCode)) {
+        if (err.authCode) state.staffIssue = staffIssue_(err.authCode);
+        staleScheduleData.add(state.currentData);
+        syncStaleStatus_();
+        return;
+      }
       if (!publicOnly && (token || !sessionValid)) {
         const liveToken = currentToken();
         const replaced = liveToken && (!sessionValid || token !== liveToken);
@@ -1661,12 +1721,13 @@
         return;
       }
       syncModeBadge_();
+      state.currentData = null;
       $('errorMessage').textContent = err.message || 'เกิดข้อผิดพลาด';
       showStatus('error');
     } finally {
-      if (loadingMonth === load) {
-        loadingMonth = null;
-        updateNavState(false);
+      if (activeScheduleLoad === load) {
+        activeScheduleLoad = null;
+        updateNavState();
         syncModeBadge_();
         resumeStaffCheck_();
       }
@@ -1710,7 +1771,7 @@
   }
 
   function browseMonth(offset, focusMonth = true) {
-    if (loadingMonth || !reconcileStaffSession_()) return;
+    if (isLoadingSchedule_() || !reconcileStaffSession_()) return;
     const month = shiftMonth(state.month, offset);
     if (!monthAllowed(month)) return;
     const load = loadMonth(month);
@@ -1744,18 +1805,16 @@
     }
     finishJump();
   });
-  // รีเฟรช: ล้างเฉพาะ cache "ฝั่งหน้าเว็บ" ของเดือนที่ดูอยู่แล้วดึงใหม่ — ไม่มีพารามิเตอร์ขอให้
+  // รีเฟรช: ดึงเดือนที่ดูอยู่โดยข้าม cache ฝั่งหน้าเว็บ — ไม่มีพารามิเตอร์ขอให้
   // เซิร์ฟเวอร์ข้าม cache ของเขา (กันถูกยิงรัวกระทบโควตา) ข้อมูลสดที่สุดที่ได้จึงเท่ากับ
   // อายุ cache ฝั่งเซิร์ฟเวอร์ (≤5 นาที) — ต้องการของสดกว่านั้นให้เป็นฟีเจอร์ฝั่งผู้ดูแลเท่านั้น
-  $('btnRefresh').addEventListener('click', function () {
-    return loadMonth(state.month, { selection: state.selectedDate, refresh: true });
-  });
+  $('btnRefresh').addEventListener('click', refreshSchedule_);
   $('btnMonth').addEventListener('click', function () {
     if (reconcileStaffSession_()) toggleMonthPicker();
   });
   $('monthPicker').addEventListener('click', function (e) {
     const btn = e.target.closest('[data-month]');
-    if (!btn || loadingMonth || !reconcileStaffSession_() || !monthAllowed(btn.dataset.month)) return;
+    if (!btn || isLoadingSchedule_() || !reconcileStaffSession_() || !monthAllowed(btn.dataset.month)) return;
     if (btn.dataset.month !== state.month) {
       return loadMonth(btn.dataset.month).then(current => {
         if (current !== false) $('btnMonth').focus();
@@ -1815,7 +1874,7 @@
   $('btnMiniCalToggle').addEventListener('click', () => setMiniCalOpen_(!state.miniCalOpen));
   $('scheduleWeek').addEventListener('click', function (e) {
     const button = e.target.closest('[data-select-date]');
-    if (!button || button.disabled || loadingMonth || !reconcileStaffSession_()) return;
+    if (!button || button.disabled || isLoadingSchedule_() || !reconcileStaffSession_()) return;
     const date = button.dataset.selectDate;
     const month = date.slice(0, 7);
     if (!monthAllowed(month)) return;
@@ -1990,9 +2049,28 @@
     $('scheduleFilterMenu').open = false;
     $('btnCategoryFilter').focus();
   });
-  $('btnRetry').addEventListener('click', function () {
-    return loadMonth(state.month, { selection: state.selectedDate });
-  });
+
+  function focusScheduleRecovery_() {
+    if (document.activeElement !== $('scheduleMain')) return;
+    const target = !state.currentData ? $('btnRetry') :
+      staleScheduleData.has(state.currentData) ? $('btnRetryRefresh') : $('viewList');
+    target.focus({ preventScroll: true });
+  }
+
+  async function refreshSchedule_() {
+    if (activeScheduleLoad) return;
+    const main = $('scheduleMain');
+    const restoreFocus = document.activeElement === this && (this !== $('btnRefresh') || !state.currentData);
+    if (restoreFocus) main.focus({ preventScroll: true });
+    reconcileStaffSession_();
+    if (activeScheduleLoad) return;
+    const previousData = state.currentData;
+    const loaded = await loadMonth(state.month, { selection: state.selectedDate, refresh: true });
+    const recoveredPublic = previousData?.full && state.currentData && !state.full && !activeScheduleLoad;
+    if (restoreFocus && (loaded !== false || recoveredPublic)) focusScheduleRecovery_();
+  }
+  $('btnRetry').addEventListener('click', refreshSchedule_);
+  $('btnRetryRefresh').addEventListener('click', refreshSchedule_);
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) reconcileStaffSession_();
   });
@@ -2001,7 +2079,7 @@
 
   $('btnReconnectLine').addEventListener('click', () => location.reload());
   $('btnRetryStaff').addEventListener('click', async function () {
-    if (loadingMonth || state.enriching) return;
+    if (activeScheduleLoad || state.enriching) return;
     if (!currentToken()) {
       state.staffIssue = 'UNAUTHORIZED';
       syncModeBadge_();

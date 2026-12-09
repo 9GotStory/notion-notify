@@ -291,6 +291,19 @@ function apiSchedule_(body) {
     }
   }
 
+  try {
+    const result = readScheduleMonth_(month, full, roster);
+    if (viewer && result.ok) result.viewer = viewer;
+    if (authCode) result.authCode = authCode;
+    return result;
+  } catch (err) {
+    // Keep the staff-access outcome when the schedule read also fails.
+    if (authCode) err.scheduleAuthCode = authCode;
+    throw err;
+  }
+}
+
+function readScheduleMonth_(month, full, roster) {
   const currentMonth = Utilities.formatDate(new Date(), 'Asia/Bangkok', 'yyyy-MM');
   const viewBack = full ? SCHEDULE_VIEW_BACK_FULL : SCHEDULE_VIEW_BACK_PUBLIC;
   const viewFwd = full ? SCHEDULE_VIEW_FWD_FULL : SCHEDULE_VIEW_FWD_PUBLIC;
@@ -312,11 +325,7 @@ function apiSchedule_(body) {
   const cached = cache.get(cacheKey);
   if (cached) {
     try {
-      // viewer เป็นข้อมูลรายบุคคล — cache โหมดเต็มแชร์กันทุกเจ้าหน้าที่ จึงต่อชื่อตอนคืนค่า ไม่เก็บลง cache
-      const result = JSON.parse(cached);
-      if (viewer) result.viewer = viewer;
-      if (authCode) result.authCode = authCode;
-      return result;
+      return JSON.parse(cached);
     } catch (err) { /* ค่าใน cache เสีย → ดึงใหม่ด้านล่าง */ }
   }
 
@@ -395,8 +404,6 @@ function apiSchedule_(body) {
   const result = { ok: true, month: month, full: full, viewMonths: { back: viewBack, fwd: viewFwd }, items: items, leaves: leaves };
   // เหตุผลเดียวกับด้านบน: cache เก็บข้อมูลตารางรวมได้ แต่ชื่อผู้ดูต่อท้ายตอนคืนค่าเท่านั้น
   try { cache.put(cacheKey, JSON.stringify(result), 300); } catch (err) { /* เกินขนาด cache → ข้าม */ }
-  if (viewer) result.viewer = viewer;
-  if (authCode) result.authCode = authCode;
   return result;
 }
 

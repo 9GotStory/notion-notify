@@ -26,7 +26,8 @@ function handleApiRequest_(body) {
     const publicError = publicLeaveApiError_(err);
     console.error('API ' + String((body && body.apiAction) || '') + ' failed: ' + String(err && (err.stack || err)));
     return { ok: false, code: publicError.code, error: publicError.message,
-      requestId: String((body && body.requestId) || '') };
+      requestId: String((body && body.requestId) || ''),
+      ...(body?.apiAction === 'schedule' && err?.scheduleAuthCode ? { authCode: err.scheduleAuthCode } : {}) };
   }
 }
 

@@ -495,7 +495,8 @@ function checkScheduleFilterContracts() {
   const calendar = fs.readFileSync(path.join(root, calendarFile), 'utf8');
   const calendarRequired = [
     'viewer = staff.firstName',
-    'if (viewer) result.viewer = viewer;',
+    'const result = readScheduleMonth_(month, full, roster);',
+    'if (viewer && result.ok) result.viewer = viewer;',
     'function assigneeMatches_(assignees, firstName)',
     "name === firstName || name === 'ทุกคน'",
   ];
@@ -504,9 +505,10 @@ function checkScheduleFilterContracts() {
     console.error(calendarFile + ' schedule viewer contract failed; missing: ' + calendarMissing.join(', '));
     process.exitCode = 1;
   }
-  // viewer เป็นชื่อรายบุคคล — cache โหมดเต็มแชร์กันทุกเจ้าหน้าที่ จึงต้องต่อท้าย "หลัง" cache.put เท่านั้น
-  if (calendar.lastIndexOf('if (viewer) result.viewer = viewer;') < calendar.indexOf('cache.put(cacheKey')) {
-    console.error(calendarFile + ' must attach viewer after cache.put so the shared full-mode cache stays name-free');
+  // viewer เป็นข้อมูลรายบุคคล จึงต้องต่อท้ายใน apiSchedule_ นอกส่วนอ่านและเขียนแคชที่ใช้ร่วมกัน
+  const sharedScheduleRead = calendar.slice(calendar.indexOf('function readScheduleMonth_'), calendar.indexOf('function parseNotionPage_'));
+  if (!sharedScheduleRead.includes('cache.put(cacheKey') || /\bviewer\b/.test(sharedScheduleRead)) {
+    console.error(calendarFile + ' must keep viewer outside the shared schedule cache');
     process.exitCode = 1;
   }
 
@@ -584,11 +586,11 @@ function checkSchedulePhase1Contracts() {
     'function currentToken()', // อ่าน token ใหม่จาก liff ทุกคำขอ — ไม่จำตั้งแต่ boot (LIFF token อายุ 12 ชม.)
     'id="btnRefresh"',
     "$('btnRefresh').disabled = loading",
-    'if (refresh) delete state.cache[cacheKey(month, token)]',
+    'if (!options?.refresh && cached',
     // init ช้ากว่า 5 วิ (หน้าเดินต่อแบบสาธารณะไปก่อน) — ปลุกปุ่มล็อกอิน/ป้ายโหมดทันทีที่ init สำเร็จ
     'function wakeLiffReady_()',
   ];
-  // รีเฟรชต้องล้าง cache ฝั่งหน้าเว็บเท่านั้น — ห้ามมีพารามิเตอร์ขอให้เซิร์ฟเวอร์ข้าม cache
+  // รีเฟรชต้องข้าม cache ฝั่งหน้าเว็บเท่านั้น — ห้ามมีพารามิเตอร์ขอให้เซิร์ฟเวอร์ข้าม cache
   // (กันผู้ใช้นอกยิงรัวจนกระทบโควตา UrlFetch/Notion ที่ทั้งระบบใช้ร่วมกัน)
   const forbidden = ['bypass', 'nocache'];
   const missing = required.filter(value => !page.includes(value));
