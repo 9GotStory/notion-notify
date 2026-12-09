@@ -56,12 +56,12 @@
   padding: .625rem .875rem .8125rem 1.0625rem;
 }
 .schedule-header h1 {
-  font-size: clamp(1.625rem, 7.9vw, 2.09375rem);
+  font-size: 2.09375rem;
   line-height: 1.16;
   font-weight: 700;
 }
 .schedule-header p {
-  font-size: clamp(1rem, 5.05vw, 1.3125rem);
+  font-size: 1.3125rem;
   line-height: 1.3;
   font-weight: 500;
 }
@@ -69,7 +69,7 @@
   border: 1.5px solid white;
   border-radius: .625rem;
   padding: .375rem .625rem;
-  font-size: clamp(.8125rem, 4.3vw, 1.1875rem);
+  font-size: 1.1875rem;
   line-height: 1.35;
   min-height: 2.5rem;
   min-width: min(7.35rem, 100%);
@@ -80,7 +80,7 @@
 .schedule-login { margin: .75rem; }
 .schedule-navigation {
   background: var(--schedule-mint);
-  padding: 1rem .6875rem;
+  padding: 1rem .6875rem .5rem;
 }
 .schedule-month-line, .schedule-search-line {
   display: flex;
@@ -97,9 +97,16 @@
   z-index: 5;
   width: min(16rem, calc(100vw - 1.5rem));
   max-height: 60vh;
+  overflow-wrap: anywhere;
   overflow-y: auto;
   padding: .375rem;
 }
+.schedule-month-picker-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .25rem;
+}
+.schedule-month-picker-actions button { flex: 1 1 auto; }
 .schedule-control {
   display: inline-flex;
   align-items: center;
@@ -113,12 +120,12 @@
   font-weight: 700;
   line-height: 1.25;
 }
-#btnMonth { font-size: clamp(1rem, 5vw, 1.3125rem); }
+#btnMonth { font-size: 1.3125rem; }
 #btnRefresh {
   min-height: 2.75rem;
   min-width: min(7.35rem, 100%);
   color: var(--schedule-pine);
-  font-size: clamp(.8125rem, 3.8vw, 1rem);
+  font-size: 1rem;
 }
 #btnRefresh span {
   background: #c9e4df;
@@ -146,7 +153,7 @@
   border: 1px solid #c2dbd6;
   border-radius: .5625rem;
   background: var(--schedule-paper);
-  font-size: clamp(.875rem, 4vw, 1.0625rem);
+  font-size: 1.0625rem;
   font-weight: 600;
   line-height: 1.2;
 }
@@ -154,7 +161,7 @@
 .schedule-week-day strong {
   transform: translateY(.21875rem);
   font-weight: 650;
-  font-size: clamp(1.125rem, 5vw, 1.375rem);
+  font-size: 1.375rem;
   font-variant-numeric: tabular-nums;
 }
 .schedule-week-day[aria-pressed="true"] {
@@ -202,18 +209,19 @@
   background: currentColor;
 }
 .schedule-search-scope {
-  margin: .25rem 0 0 .125rem;
+  margin: .1875rem 0 0 .125rem;
   color: var(--schedule-pine);
   font-size: .875rem;
+  line-height: 1.35;
 }
 .schedule-search { position: relative; flex: 1 1 12rem; min-width: 0; }
 .schedule-search > .schedule-icon {
   position: absolute;
-  inset: 50% auto auto .75rem;
+  inset: 50% auto auto 12px;
   transform: translateY(-50%);
   pointer-events: none;
   color: #575e62;
-  font-size: 1.25rem;
+  font-size: 20px;
 }
 #searchInput {
   width: 100%;
@@ -221,23 +229,22 @@
   border-color: var(--schedule-outline);
   border-radius: .5625rem;
   padding-block: .375rem;
-  padding-left: 2.75rem;
-  padding-right: 2.75rem;
-  font-size: clamp(.9375rem, 4.7vw, 1.1875rem);
+  padding-inline: 44px;
+  font-size: 1.1875rem;
 }
-.schedule-search:has(#btnClearSearch:not([hidden])) #searchInput { padding-right: 5.5rem; }
-#btnClearSearch { right: 2.75rem; }
+.schedule-search:has(#btnClearSearch:not([hidden])) #searchInput { padding-right: 88px; }
+#btnClearSearch { right: 44px; min-width: 44px; }
 #searchInput::placeholder { color: #5e646a; opacity: 1; }
 #searchInput::-webkit-search-cancel-button { appearance: none; }
-#btnMiniCalToggle { font-size: clamp(.8125rem, 4vw, 1.0625rem); }
+#btnMiniCalToggle { font-size: 1.0625rem; }
 .schedule-filter-menu summary {
   position: absolute;
   inset: 50% 0 auto auto;
   transform: translateY(-50%);
   display: grid;
   place-items: center;
-  min-width: 2.75rem;
-  min-height: 2.75rem;
+  width: 44px;
+  min-height: 44px;
   border-radius: .5625rem;
   cursor: pointer;
   color: var(--schedule-pine);
@@ -253,12 +260,23 @@
   width: min(22rem, calc(100vw - 1.5rem));
 }
 #miniCal { margin: .75rem; }
+#miniCal.schedule-calendar-collapsed { display: none; }
 .schedule-month-grid { overflow-x: auto; }
+.schedule-calendar-weekdays, .schedule-month-picker-year { color: var(--schedule-muted); }
+.schedule-week-day:focus-visible, .schedule-month-grid button:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -3px;
+}
 .schedule-month-grid > .grid { grid-template-columns: repeat(7, minmax(2.75rem, 1fr)); }
-.schedule-main { min-width: 0; padding: 1rem .625rem 2.5rem; }
+.schedule-calendar-summary { display: none; }
+.schedule-main {
+  container-type: inline-size;
+  min-width: 0;
+  padding: 1rem .625rem 2.5rem;
+}
 .schedule-day-heading {
   margin: 0 .3rem .7rem;
-  font-size: clamp(1.375rem, 6.92vw, 1.84375rem);
+  font-size: 1.84375rem;
   font-weight: 700;
   line-height: 1.6;
 }
@@ -272,7 +290,7 @@
   border-radius: .5625rem;
   background: #fdf0e3;
   color: var(--schedule-amber);
-  font-size: clamp(.8125rem, 4.25vw, 1.125rem);
+  font-size: 1.125rem;
   line-height: 1.3;
   margin: 0 -.15rem .875rem;
   min-height: 3.3125rem;
@@ -286,7 +304,7 @@
 .schedule-task {
   position: relative;
   display: grid;
-  grid-template-columns: minmax(0, 20%) minmax(0, 1fr);
+  grid-template-columns: minmax(3.75rem, 20%) minmax(0, 1fr);
   column-gap: .5rem;
   padding: 1rem 0 1.1875rem;
   min-height: 6.1875rem;
@@ -303,7 +321,7 @@
   box-shadow: 0 -.5px #e0e4e9;
 }
 .schedule-task-time, .schedule-task h3 {
-  font-size: clamp(1rem, 5.25vw, 1.4375rem);
+  font-size: 1.4375rem;
   font-weight: 700;
   line-height: 1.32;
   overflow-wrap: anywhere;
@@ -314,13 +332,15 @@
 }
 .schedule-task-time[data-time-badge="all-day"] { font-size: .9375rem; font-weight: 600; }
 .schedule-task-body { position: relative; min-width: 0; overflow-wrap: anywhere; }
-.schedule-task-body:has(.schedule-task-details) h3 { padding-right: 1.375rem; }
+.schedule-task-body:has(.schedule-task-details) :is(h3, .schedule-task-meta) {
+  padding-right: 2.75rem;
+}
 .schedule-task-meta {
   display: flex;
   align-items: flex-start;
   gap: .375rem;
   margin-top: .35rem;
-  font-size: clamp(.9375rem, 4.65vw, 1.1875rem);
+  font-size: 1.1875rem;
   line-height: 1.35;
   color: var(--schedule-muted);
 }
@@ -338,23 +358,48 @@
 .schedule-login:not(.hidden) { max-width: 69rem; }
 .schedule-staff-availability { margin-top: .75rem; color: var(--schedule-muted); }
 .schedule-staff-availability summary { cursor: pointer; min-height: 2.75rem; padding-block: .55rem; }
-@media (min-width: 56rem) {
+/* Reflow the time and detail control when there is little room for the title at the current text size. */
+@container (max-width: 15em) {
+  .schedule-task { grid-template-columns: minmax(0, 1fr); row-gap: .25rem; }
+  .schedule-task-time { min-height: 44px; padding-right: 44px; }
+  .schedule-task-body { position: static; }
+  .schedule-task-body:has(.schedule-task-details) :is(h3, .schedule-task-meta) { padding-right: 0; }
+  .schedule-task-detail-toggle { top: 1rem; min-width: 44px; min-height: 44px; }
+}
+
+/* Use rem at both sizes so enlarging text also enlarges the type in the compact layout. */
+@media (max-width: 415px) {
+  .schedule-header h1 { font-size: 1.875rem; }
+  .schedule-header p { font-size: 1.1875rem; }
+  #modeBadge { font-size: 1rem; }
+  #btnMonth { font-size: 1.1875rem; }
+  #btnRefresh, .schedule-week-day, #btnMiniCalToggle, .schedule-task-meta { font-size: .9375rem; }
+  .schedule-week-day strong { font-size: 1.1875rem; }
+  #searchInput { font-size: 1.0625rem; }
+  .schedule-day-heading { font-size: 1.625rem; }
+  .schedule-conflicts { font-size: 1rem; }
+  .schedule-task-time, .schedule-task h3 { font-size: 1.25rem; }
+}
+
+.schedule-frame {
+  container: schedule-frame / inline-size;
+  max-width: 72rem;
+  margin-inline: auto;
+}
+@container schedule-frame (min-width: 56rem) {
   .schedule-layout {
     display: grid;
-    grid-template-columns: minmax(21rem, 24rem) minmax(0, 1fr);
+    grid-template-columns: minmax(22.5rem, 24rem) minmax(0, 1fr);
     grid-template-rows: auto 1fr;
     align-items: start;
     gap: 1rem;
     padding: 1rem;
   }
-  .schedule-navigation { grid-column: 1; border-radius: .75rem; }
+  .schedule-navigation { grid-column: 1; padding-bottom: 1rem; border-radius: .75rem; }
   #miniCal { grid-column: 1; margin: 0; }
-  #miniCalPanel { display: block; }
+  #miniCal.schedule-calendar-collapsed:not(.hidden) { display: block; }
+  .schedule-calendar-summary { display: flex; }
   #btnMiniCalToggle { display: none; }
   .schedule-main { grid-area: 1 / 2 / 3; padding: 0 .625rem 2.5rem; }
   .schedule-login { margin-inline: auto; }
-}
-.schedule-frame { max-width: 72rem; margin-inline: auto; }
-@media (max-width: 55.999rem) {
-  #miniCal.schedule-calendar-collapsed { display: none; }
 }

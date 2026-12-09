@@ -50,7 +50,7 @@
   <section id="loginCta" aria-label="เข้าสู่ระบบเจ้าหน้าที่" class="schedule-login hidden">
     <div class="ui-alert ui-alert-info flex flex-wrap items-center justify-between gap-2.5 py-2 text-[0.8125rem]">
       <p id="staffPrompt" role="status" class="min-w-0 flex-1 basis-[9.5rem] leading-snug">เจ้าหน้าที่เข้าสู่ระบบ LINE เพื่อดูผู้รับผิดชอบและผู้ลา</p>
-      <button id="btnLogin" type="button" class="ui-btn-primary shrink-0 px-3 py-2 text-[0.8125rem] whitespace-nowrap">เข้าสู่ระบบ LINE</button>
+      <button id="btnLogin" type="button" class="ui-btn-primary px-3 py-2 text-[0.8125rem]">เข้าสู่ระบบ LINE</button>
       <button id="btnReconnectLine" type="button" class="hidden ui-btn-secondary px-3 py-2">เชื่อมต่อ LINE ใหม่</button>
       <button id="btnRetryStaff" type="button" class="hidden ui-btn-secondary px-3 py-2">ตรวจสิทธิ์อีกครั้ง</button>
       <a id="staffRegister" href="../liff-form/" class="hidden ui-btn-primary px-3 py-2">ลงทะเบียนเจ้าหน้าที่</a>
@@ -69,7 +69,7 @@
               <svg class="schedule-icon" aria-hidden="true"><use href="../assets/schedule-icons.svg#schedule-icon-caret"/></svg>
             </button>
             <div id="monthPicker" class="schedule-month-picker hidden ui-card">
-              <div class="flex items-center justify-between gap-1">
+              <div class="schedule-month-picker-actions">
                 <button id="btnPrev" type="button" class="ui-btn-secondary">เดือนก่อนหน้า</button>
                 <button id="btnNext" type="button" class="ui-btn-secondary">เดือนถัดไป</button>
               </div>
@@ -88,7 +88,7 @@
           <div class="schedule-search">
             <label for="searchInput" class="sr-only">ค้นหาตารางงาน</label>
             <svg class="schedule-icon" aria-hidden="true"><use href="../assets/schedule-icons.svg#schedule-icon-search"/></svg>
-            <input id="searchInput" type="search" autocomplete="off" inputmode="search" placeholder="ค้นหางาน" aria-describedby="searchScope" class="ui-field">
+            <input id="searchInput" name="schedule-search" type="search" autocomplete="off" inputmode="search" placeholder="ค้นหางาน" aria-describedby="searchScope" class="ui-field">
             <button id="btnClearSearch" type="button" aria-label="ล้างคำค้นหา" hidden
                     class="hidden absolute right-0 top-1/2 -translate-y-1/2 min-w-11 min-h-11 items-center justify-center rounded-control text-slate-600">✕</button>
             <details id="scheduleFilterMenu" class="schedule-filter-menu">
@@ -834,7 +834,7 @@
   }
 
   // ปฏิทินย่อของเดือนที่ดู: จุดเขียวแทนงาน และสี่เหลี่ยมอำพันแทนวันลาใน Staff View
-  // พับไว้บนมือถือหลังแถบสรุปรายเดือน (aria-expanded) และกางค้างบน desktop (lg:block)
+  // พับไว้บนมือถือหลังแถบเลือกวันและกรอง และกางค้างบนเดสก์ท็อป
   function renderMiniCalendar({ itemsByDate, leavesByDate, dates, datesWithEntries, filtering }) {
     const [y, m] = state.month.split('-').map(Number);
     const firstDow = new Date(Date.UTC(y, m - 1, 1)).getUTCDay(); // 0 = อาทิตย์ (คอลัมน์แรก)
@@ -851,8 +851,6 @@
     });
     const summaryText = (filtering ? 'ผลทั้งเดือน · ' : 'รวมทั้งเดือน · ') +
       totalTasks + ' งาน' + (state.full ? ' · ' + totalLeaves + ' ลา' : '');
-    const expanded = !!state.miniCalOpen;
-
     let cells = '';
     for (let i = 0; i < firstDow; i++) cells += '<div aria-hidden="true"></div>';
     for (let d = 1; d <= daysInMonth; d++) {
@@ -898,13 +896,13 @@
       '</div>';
 
     $('miniCal').innerHTML =
-      '<div class="hidden lg:flex items-center justify-between gap-2 pb-2 mb-2 border-b border-slate-100">' +
+      '<div class="schedule-calendar-summary flex-wrap items-center justify-between gap-2 pb-2 mb-2 border-b border-slate-100">' +
         '<span class="text-sm font-bold text-slate-800">ปฏิทินเดือนนี้</span>' +
         '<span data-mini-cal-desktop-summary="true" class="text-[0.8125rem] font-medium text-text-muted">' + escapeHtml(summaryText) + '</span>' +
       '</div>' +
-      '<div id="miniCalPanel" data-mini-cal-panel="true" class="' + (expanded ? 'block' : 'hidden lg:block') + ' mt-2 pt-2 border-t border-slate-100 lg:mt-0 lg:pt-0 lg:border-t-0">' +
+      '<div id="miniCalPanel" data-mini-cal-panel="true">' +
         '<div class="schedule-month-grid" data-swipe-guard="true">' +
-        '<div class="grid grid-cols-7 gap-0 text-center text-xs font-semibold text-slate-400 mb-1">' +
+        '<div class="schedule-calendar-weekdays grid grid-cols-7 gap-0 text-center text-xs font-semibold mb-1">' +
           THAI_DAYS_SHORT.map(d => '<div>' + d + '</div>').join('') + '</div>' +
         '<div class="grid grid-cols-7 gap-0">' + cells + '</div></div>' +
         legendHtml +
@@ -1602,14 +1600,14 @@
     allowedMonths().forEach(m => {
       const yearBE = Number(m.slice(0, 4)) + 543;
       if (yearBE !== lastYear) {
-        parts.push('<div class="px-3 pt-2 pb-1 text-xs font-bold text-slate-400">ปี ' + yearBE + '</div>');
+        parts.push('<div class="px-3 pt-2 pb-1 schedule-month-picker-year text-xs font-bold">ปี ' + yearBE + '</div>');
         lastYear = yearBE;
       }
       const viewing = m === state.month;
       parts.push(
         '<button type="button" data-month="' + m + '" class="w-full min-h-11 flex items-center justify-between gap-2 px-3 py-2.5 rounded-control text-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-brand ' +
           (viewing ? 'bg-brand-soft font-bold text-brand-strong' : 'text-slate-700 hover:bg-slate-50') + '">' +
-          '<span class="whitespace-nowrap">' + monthLabel(m) + '</span>' +
+          '<span class="min-w-0">' + monthLabel(m) + '</span>' +
           '<span class="flex items-center gap-1.5 shrink-0">' +
             (m === todayM ? '<span class="text-[0.8125rem] font-bold text-white bg-primary rounded-full px-2 py-0.5">เดือนนี้</span>' : '') +
             (viewing ? '<span aria-hidden="true" class="text-brand-strong">✓</span>' : '') +

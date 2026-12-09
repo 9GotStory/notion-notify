@@ -2799,10 +2799,9 @@ async function run() {
         miniCalFailures.push('Public View calendar summary must identify public task totals');
       }
 
-      const panelCollapsedMatch = calHtml.match(/<div[^>]*id="miniCalPanel"[^>]*>/);
-      const panelCollapsedTag = panelCollapsedMatch ? panelCollapsedMatch[0] : '';
-      if (!panelCollapsedTag || !/\bhidden\b/.test(panelCollapsedTag) || !panelCollapsedTag.includes('lg:block')) {
-        miniCalFailures.push('miniCalPanel must start hidden on mobile and expanded on desktop (hidden lg:block); tag=' + panelCollapsedTag);
+      if (!miniCal.classList.contains('schedule-calendar-collapsed') ||
+          !calHtml.includes('id="miniCalPanel"')) {
+        miniCalFailures.push('mobile calendar must start collapsed and still render its panel');
       }
 
       if (!calHtml.includes('data-mini-cal-legend="true"') || !calHtml.includes('data-legend-item="task"')) {
