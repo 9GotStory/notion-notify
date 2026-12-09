@@ -88,7 +88,7 @@
           <div class="schedule-search">
             <label for="searchInput" class="sr-only">ค้นหาตารางงาน</label>
             <svg class="schedule-icon" aria-hidden="true"><use href="../assets/schedule-icons.svg#schedule-icon-search"/></svg>
-            <input id="searchInput" type="search" autocomplete="off" inputmode="search" placeholder="ค้นหางาน" class="ui-field">
+            <input id="searchInput" type="search" autocomplete="off" inputmode="search" placeholder="ค้นหางาน" aria-describedby="searchScope" class="ui-field">
             <button id="btnClearSearch" type="button" aria-label="ล้างคำค้นหา" hidden
                     class="hidden absolute right-0 top-1/2 -translate-y-1/2 min-w-11 min-h-11 items-center justify-center rounded-control text-slate-600">✕</button>
             <details id="scheduleFilterMenu" class="schedule-filter-menu">
@@ -96,7 +96,7 @@
                 <svg class="schedule-icon" aria-hidden="true"><use href="../assets/schedule-icons.svg#schedule-icon-filter"/></svg>
                 <span class="sr-only">กรองตามประเภท</span>
               </summary>
-              <div id="filterChips" role="group" aria-label="กรองตามประเภท" data-swipe-guard="true"
+              <div id="filterChips" role="group" aria-label="กรองตามประเภท" aria-describedby="categoryCountScope" data-swipe-guard="true"
                    class="ui-card flex flex-wrap items-center gap-2 px-2 py-1.5"></div>
             </details>
           </div>
@@ -105,12 +105,14 @@
             ปฏิทินเดือน
           </button>
         </div>
+        <p id="searchScope" class="schedule-search-scope"></p>
       </section>
     </div>
 
     <aside id="miniCal" class="hidden ui-card p-2" aria-label="ปฏิทินเดือน"></aside>
 
     <main id="scheduleMain" class="schedule-main" tabindex="-1">
+      <p id="searchResultStatus" class="sr-only" role="status"></p>
       <section id="viewList" tabindex="-1" aria-label="รายการตารางงาน"></section>
 
       <!-- สถานะกำลังโหลด (3 skeleton cards รองรับ prefers-reduced-motion) และผิดพลาด -->
@@ -501,6 +503,7 @@
     $('scheduleWeek').classList.toggle('hidden', which !== 'none');
     $('viewList').classList.toggle('hidden', which !== 'none');
     if (which === 'none') $('viewList').innerHTML = '';
+    else $('searchResultStatus').textContent = '';
   }
 
   function syncMiniCalendar_(loaded) {
@@ -798,7 +801,7 @@
 
   // ปฏิทินย่อของเดือนที่ดู: จุดเขียวแทนงาน และสี่เหลี่ยมอำพันแทนวันลาใน Staff View
   // พับไว้บนมือถือหลังแถบสรุปรายเดือน (aria-expanded) และกางค้างบน desktop (lg:block)
-  function renderMiniCalendar(byDate, leavesByDate, dates, datesWithEntries) {
+  function renderMiniCalendar({ itemsByDate, leavesByDate, dates, datesWithEntries, filtering }) {
     const [y, m] = state.month.split('-').map(Number);
     const firstDow = new Date(Date.UTC(y, m - 1, 1)).getUTCDay(); // 0 = อาทิตย์ (คอลัมน์แรก)
     const daysInMonth = new Date(Date.UTC(y, m, 0)).getUTCDate();
@@ -806,15 +809,14 @@
     let totalTasks = 0;
     let totalLeaves = 0;
     dates.forEach(d => {
-      const workCount = (byDate[d] || []).length;
+      const workCount = (itemsByDate[d] || []).length;
       const leaveCount = state.full ? (leavesByDate[d] || []).length : 0;
       totalTasks += workCount;
       totalLeaves += leaveCount;
       has[d] = { work: workCount > 0, leave: leaveCount > 0 };
     });
-    const summaryText = state.full
-      ? (totalTasks + ' งาน · ' + totalLeaves + ' ลา')
-      : (totalTasks + ' งาน');
+    const summaryText = (filtering ? 'ผลทั้งเดือน · ' : 'รวมทั้งเดือน · ') +
+      totalTasks + ' งาน' + (state.full ? ' · ' + totalLeaves + ' ลา' : '');
     const expanded = !!state.miniCalOpen;
 
     let cells = '';
@@ -896,8 +898,9 @@
       ? '<details class="schedule-staff-availability"><summary>ผู้ลาอนุมัติแล้ว · ' + counts.leaves +
         ' คน</summary>' + leavesHtml + '</details>'
       : leavesHtml;
-    const emptyTodayHtml = (date === state.selectedDate && isEmpty && !filtering)
-      ? '<p class="ui-empty-state">ไม่มีรายการตามตารางในวันนี้</p>'
+    const emptyDayHtml = (date === state.selectedDate && isEmpty)
+      ? '<p class="ui-empty-state">' +
+          (date === state.today ? 'ไม่มีรายการตามตารางในวันนี้' : 'ไม่มีรายการตามตารางในวันที่เลือก') + '</p>'
       : (variant === 'today' && isEmpty)
       ? '<div data-empty-today="true" class="ui-empty-state border-brand/20 bg-white/95 py-5 mt-2">' +
           '<p class="text-sm font-semibold text-slate-800">' +
@@ -913,7 +916,7 @@
     return (
       '<section class="' + (date === state.selectedDate ? 'schedule-selected-day' : style.section) + '" id="d-' + date + '" data-day-section="' + variant + '">' +
         dayHeader(date, counts, variant) +
-        emptyTodayHtml +
+        emptyDayHtml +
         (date === state.selectedDate && !filtering ? renderConflictSummary(date, sortedTasks) : '') +
         sortedTasks.map((item, idx) => itemCard(item, date + '-' + idx)).join('') +
         availabilityHtml +
@@ -991,7 +994,7 @@
       chipKeys.push('leaves');
       if (state.viewer) chipKeys.push('mine');
     }
-    container.innerHTML = chipKeys.map(key => {
+    const chips = chipKeys.map(key => {
       const label = CATEGORY_LABELS[key] || key;
       const count = counts[key] || 0;
       const active = state.category === key;
@@ -1009,6 +1012,7 @@
         '</button>'
       );
     }).join('');
+    container.innerHTML = '<p id="categoryCountScope" class="basis-full text-[0.8125rem] font-medium text-slate-600">ยอดรวมทั้งเดือนก่อนกรอง</p>' + chips;
   }
 
   function normalizeQuery_(raw) {
@@ -1042,6 +1046,10 @@
     const input = $('searchInput');
     if (input) {
       if (input.value !== state.query) input.value = state.query;
+    }
+    if (state.month) {
+      const scope = state.selectedDate ? ThaiDate.format(state.selectedDate) : 'ทั้งเดือน ' + monthLabel(state.month);
+      $('searchScope').textContent = 'ขอบเขตการค้นหา · ' + scope;
     }
     const clearBtn = $('btnClearSearch');
     if (clearBtn) {
@@ -1091,8 +1099,17 @@
       ensureBucket(row.date).leaves.push(row);
     });
 
+    const datesWithEntries = new Set();
+    if (filtering) {
+      for (const item of data.items || []) {
+        if (item && (state.full || !item.isBirthday)) datesWithEntries.add(item.date);
+      }
+      if (state.full) {
+        for (const row of data.leaves || []) if (row) datesWithEntries.add(row.date);
+      }
+    }
     const dates = Object.keys(dayBuckets).sort();
-    return { filtering: filtering, needle: needle, dayBuckets: dayBuckets, itemsByDate: itemsByDate, leavesByDate: leavesByDate, dates: dates };
+    return { filtering, needle, dayBuckets, itemsByDate, leavesByDate, dates, datesWithEntries };
   }
 
   function countBucketEntries_(bucket) {
@@ -1100,23 +1117,9 @@
     return bucket.tasks.length + (state.full ? bucket.leaves.length + bucket.birthdays.length : 0);
   }
 
-  function renderActiveFilterBar_(selectedDate, category, rawQuery, matchCount) {
-    const queryText = String(rawQuery || '').trim();
-    const hasCategory = category !== 'all';
-    if (!selectedDate && !hasCategory && !queryText) return '';
+  function renderActiveFilterBar_({ selectedDate, category, queryText, matchSummary, canClear }) {
     const pills = [];
-    if (selectedDate) {
-      const dateText = dayLabel(selectedDate);
-      pills.push(
-        '<button id="btnClearSelectedDate" type="button" data-clear-selected-date="true" ' +
-                'aria-label="ดูทั้งเดือน (ยกเลิก ' + escapeHtml(dateText) + ')" ' +
-                'class="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-sky-200 bg-white px-3 py-1 text-[0.8125rem] font-semibold text-info hover:bg-sky-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand">' +
-          '<span>' + escapeHtml(dateText) + '</span>' +
-          '<span aria-hidden="true" class="text-xs opacity-75">✕</span>' +
-        '</button>'
-      );
-    }
-    if (hasCategory) {
+    if (category !== 'all') {
       pills.push(
         '<span class="inline-flex items-center rounded-full border border-sky-200 bg-white px-2.5 py-1 text-[0.8125rem] font-semibold text-info">' +
           escapeHtml(CATEGORY_LABELS[category] || category) +
@@ -1125,21 +1128,29 @@
     }
     if (queryText) {
       pills.push(
-        '<span class="inline-flex items-center rounded-full border border-sky-200 bg-white px-2.5 py-1 text-[0.8125rem] font-semibold text-info">' +
+        '<span class="max-w-full truncate rounded-full border border-sky-200 bg-white px-2.5 py-1 text-[0.8125rem] font-semibold text-info">' +
           'ค้นหา “' + escapeHtml(queryText) + '”' +
         '</span>'
       );
     }
     return (
       '<div data-active-filter-bar="true"' + (selectedDate ? ' data-selected-day-bar="true"' : '') +
-           ' role="status" aria-live="polite" ' +
-           'class="ui-alert ui-alert-info mb-4 flex flex-wrap items-center justify-between gap-2 py-2 text-[0.8125rem]">' +
+           ' class="ui-alert ui-alert-info mb-4 flex flex-wrap items-center justify-between gap-2 py-2 text-[0.8125rem]">' +
         '<div class="flex flex-wrap items-center gap-1.5 min-w-0">' +
           pills.join('') +
-          '<span data-filter-match-count="true" class="px-1 text-[0.8125rem] font-semibold text-info">พบ ' + matchCount + ' รายการ</span>' +
+          '<span data-filter-match-count="true" aria-hidden="true" class="px-1 text-[0.8125rem] font-semibold text-info">' +
+            matchSummary + '</span>' +
         '</div>' +
-        '<button id="btnClearFilters" type="button" data-clear-filters="true" ' +
-                'class="ui-btn-soft min-h-11 shrink-0 px-3 py-2 text-[0.8125rem] whitespace-nowrap">ล้างตัวกรอง</button>' +
+        '<div class="flex flex-wrap gap-2">' +
+          (selectedDate
+            ? '<button type="button" data-clear-selected-date="true" class="ui-btn-soft min-h-11 px-3 py-2 text-[0.8125rem]">' +
+              (queryText ? 'ค้นหาทั้งเดือน' : 'ดูตารางทั้งเดือน') + '</button>'
+            : '') +
+          (canClear
+            ? '<button id="btnClearFilters" type="button" data-clear-filters="true" ' +
+                'class="ui-btn-soft min-h-11 px-3 py-2 text-[0.8125rem]">ล้างตัวกรอง</button>'
+            : '') +
+        '</div>' +
       '</div>'
     );
   }
@@ -1160,7 +1171,7 @@
 
   function renderScheduleList_(data, prebuilt) {
     if (data.full && !reconcileStaffSession_()) return;
-    const { filtering, needle, dayBuckets, dates } = prebuilt || buildDayBuckets_(data);
+    const { filtering, needle, dayBuckets, dates, datesWithEntries } = prebuilt || buildDayBuckets_(data);
     const isCurrentMonth = !!(state.today && state.month === state.today.slice(0, 7));
     const selectedDate = (state.selectedDate && state.selectedDate.slice(0, 7) === state.month)
       ? state.selectedDate
@@ -1171,8 +1182,16 @@
     const matchCount = selectedDate
       ? countBucketEntries_(dayBuckets[selectedDate])
       : dates.reduce((sum, d) => sum + countBucketEntries_(dayBuckets[d]), 0);
-    const activeBarHtml = selectedDate === state.today && !filtering
-      ? '' : renderActiveFilterBar_(selectedDate, category, state.query, matchCount);
+    const showActiveBar = hasActiveFilters && (selectedDate !== state.today || filtering || matchCount === 0);
+    const matchSummary = showActiveBar
+      ? 'พบ ' + matchCount + (selectedDate ? ' รายการในวันที่เลือก' : ' รายการในเดือนนี้')
+      : '';
+    const resultStatus = $('searchResultStatus');
+    if (resultStatus.textContent !== matchSummary) resultStatus.textContent = matchSummary;
+    const activeBarHtml = showActiveBar
+      ? renderActiveFilterBar_({ selectedDate, category, queryText: state.query.trim(), matchSummary,
+          canClear: filtering && matchCount > 0 })
+      : '';
 
     let html = '';
     if (selectedDate) {
@@ -1180,9 +1199,10 @@
         ? 'today'
         : (isCurrentMonth && selectedDate < state.today ? 'past' : 'upcoming');
       const bucket = dayBuckets[selectedDate];
-      const selectedBody = matchCount > 0 || !filtering
-        ? renderDaySection(selectedDate, bucket, variant, filtering)
-        : renderZeroMatchEmptyState_(selectedDate);
+      const filteredOut = filtering && !matchCount && datesWithEntries.has(selectedDate);
+      const selectedBody = filteredOut
+        ? renderZeroMatchEmptyState_(selectedDate)
+        : renderDaySection(selectedDate, bucket, variant, filtering);
       html = activeBarHtml + selectedBody;
     } else if (isCurrentMonth) {
       const pastDates = dates.filter(d => d < state.today);
@@ -1230,17 +1250,7 @@
 
   function renderMiniCalendarFromData_(data, prebuilt) {
     if (data.full && !reconcileStaffSession_()) return;
-    const { filtering, itemsByDate, leavesByDate, dates } = prebuilt || buildDayBuckets_(data);
-    const datesWithEntries = new Set();
-    if (filtering) {
-      for (const item of data.items || []) {
-        if (item && (state.full || !item.isBirthday)) datesWithEntries.add(item.date);
-      }
-      if (state.full) {
-        for (const row of data.leaves || []) if (row) datesWithEntries.add(row.date);
-      }
-    }
-    renderMiniCalendar(itemsByDate, leavesByDate, dates, datesWithEntries);
+    renderMiniCalendar(prebuilt || buildDayBuckets_(data));
   }
 
   function renderMonth(data) {
@@ -1618,7 +1628,6 @@
     state.month = month;
     state.showPastDays = false;
     state.selectedDate = selection === 'today' ? state.today : selection;
-    state.query = '';
     state.expandedCards.clear();
     state.currentData = null;
     syncSearchControls_();
@@ -1828,7 +1837,7 @@
     if (!dateBtn) return;
     const targetDate = dateBtn.dataset.selectDate;
     if (!targetDate) return;
-    state.selectedDate = state.selectedDate === targetDate ? '' : targetDate;
+    state.selectedDate = targetDate;
     if (state.currentData) renderMonth(state.currentData);
     const nextDateBtn = $('cal-day-' + targetDate);
     if (nextDateBtn) nextDateBtn.focus();
@@ -1853,8 +1862,7 @@
     if (clearDateBtn) {
       state.selectedDate = '';
       if (state.currentData) renderMonth(state.currentData);
-      const monthBtn = $('btnMonth');
-      if (monthBtn) monthBtn.focus();
+      $('searchInput').focus();
       return;
     }
     const pastBtn = e.target.closest('[data-past-toggle]');

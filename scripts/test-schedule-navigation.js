@@ -118,7 +118,7 @@ async page => {
   await day(/วันอาทิตย์.*30 ส.ค.*มีงาน/).waitFor();
   await day(/วันจันทร์.*31 ส.ค.*ไม่มีรายการ/).press('Enter');
   await heading('วันจันทร์ · 31 ส.ค. 2569').waitFor();
-  await agenda.getByText('ไม่มีรายการตามตารางในวันนี้').waitFor();
+  await agenda.getByText('ไม่มีรายการตามตารางในวันที่เลือก').waitFor();
   const selected = week.getByRole('button', { pressed: true });
   if (!await selected.evaluate(button => button === document.activeElement)) {
     throw new Error('Keyboard focus must follow the chosen day into its month');
@@ -129,7 +129,7 @@ async page => {
   const calendar = page.getByRole('complementary', { name: 'ปฏิทินเดือน' });
   await calendar.getByRole('button', { name: /วันอาทิตย์.*20 ก.ย.*ไม่มีรายการ/ }).click();
   await heading('วันอาทิตย์ · 20 ก.ย. 2569').waitFor();
-  await agenda.getByText('ไม่มีรายการตามตารางในวันนี้').waitFor();
+  await agenda.getByText('ไม่มีรายการตามตารางในวันที่เลือก').waitFor();
   await page.getByRole('button', { name: 'กลับไปวันนี้' }).click();
   await heading(publicTask).waitFor();
 

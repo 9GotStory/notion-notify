@@ -2996,15 +2996,15 @@ async function run() {
       }
 
       // 3. One-tap "view whole month" reset clears filter, restores focus & returns to full month (past days still collapsed)
-      const monthFocusEl = document.getElementById('btnMonth');
+      const searchFocusEl = document.getElementById('searchInput');
       let clearFocusCalls = 0;
-      const origMonthFocus = monthFocusEl.focus;
-      monthFocusEl.focus = () => { clearFocusCalls += 1; };
+      const origSearchFocus = searchFocusEl.focus;
+      searchFocusEl.focus = () => { clearFocusCalls += 1; };
       viewList.listeners.click({ target: makeFakeClearBtn() });
-      monthFocusEl.focus = origMonthFocus;
+      searchFocusEl.focus = origSearchFocus;
 
       if (clearFocusCalls !== 1) {
-        selectFailures.push('clearing selected date must restore keyboard focus to btnMonth');
+        selectFailures.push('widening to the whole month must restore keyboard focus to searchInput');
       }
 
       if (miniCal.innerHTML.includes('data-selected-date="true"') || miniCal.innerHTML.includes('aria-pressed="true"')) {
@@ -3021,14 +3021,7 @@ async function run() {
         selectFailures.push('returning to full month after inspecting a past date must keep past-days drawer collapsed');
       }
 
-      // 4. Tapping the same selected date a second time toggles selection off
-      miniCal.listeners.click({ target: makeFakeDateBtn('2026-12-20') });
-      miniCal.listeners.click({ target: makeFakeDateBtn('2026-12-20') });
-      if (viewList.innerHTML.includes('data-selected-day-bar="true"') || !viewList.innerHTML.includes('ประชุมวันนี้')) {
-        selectFailures.push('tapping the already-selected date must toggle off single-day filter');
-      }
-
-      // 5. Filtering with "งานของฉัน" chip while a date with no viewer tasks is selected keeps reset control visible
+      // 4. Filtering with "งานของฉัน" chip while a date with no viewer tasks is selected keeps reset control visible
       miniCal.listeners.click({ target: makeFakeDateBtn('2026-12-20') });
       document.getElementById('filterChips').listeners.click({ target: makeFakeFilterChip('mine') });
       if (!viewList.innerHTML.includes('data-clear-selected-date="true"') || !viewList.innerHTML.includes('ไม่มี')) {
@@ -3036,7 +3029,7 @@ async function run() {
       }
       document.getElementById('filterChips').listeners.click({ target: makeFakeFilterChip('all') });
 
-      // 6. Switching months clears selectedDate
+      // 5. Switching months clears selectedDate
       await ui.loadMonth('2027-01');
       if (ui.state.selectedDate !== '' || viewList.innerHTML.includes('data-selected-day-bar="true"')) {
         selectFailures.push('switching months must clear single-day selection');
@@ -3788,8 +3781,8 @@ async function run() {
   // --------------------------------------------------------
   // SCHED-UI-19D:
   //
-  // Switching months clears selectedDate and search query
-  // while preserving the active category chip; if Staff View
+  // Switching months clears selectedDate and retains the query
+  // and active category chip. If Staff View
   // degrades to Public View, staff-only chips (เฉพาะผู้ลา,
   // งานของฉัน) reset to ทั้งหมด and hide, while เฉพาะงาน
   // persists across degradation.
@@ -3803,7 +3796,7 @@ async function run() {
     const originalGetAccessToken = context.liff.getAccessToken;
 
     try {
-      // 1. Authenticated month switch preserves เฉพาะผู้ลา while clearing selectedDate & search query
+      // 1. Authenticated month switch preserves เฉพาะผู้ลา and the query while clearing selectedDate
       resetScheduleState();
       ui.state.liffReady = true;
       context.liff.isLoggedIn = () => true;
@@ -3818,7 +3811,7 @@ async function run() {
             ...(body.accessToken ? { authCode: 'UNAUTHORIZED' } : {}),
             viewMonths: { back: -1, fwd: 6 },
             items: [
-              { date: body.month + '-06', time: '09:00', title: 'งานสาธารณะเดือนที่สาม' },
+              { date: body.month + '-06', time: '09:00', title: 'งานสาธารณะเดือนที่สาม', location: 'ลานสมชาย' },
             ],
             leaves: [],
           });
@@ -3853,8 +3846,8 @@ async function run() {
       if (ui.state.selectedDate !== '') {
         persistFailures.push('switching months must clear selectedDate');
       }
-      if (ui.state.query !== '' || searchInput.value !== '') {
-        persistFailures.push('switching months must clear search query and searchInput value');
+      if (ui.state.query !== 'สมชาย' || searchInput.value !== 'สมชาย') {
+        persistFailures.push('switching months must retain the search query and searchInput value');
       }
       if (ui.state.category !== 'leaves') {
         persistFailures.push('switching months while authenticated must preserve active category chip (leaves); got=' + ui.state.category);
