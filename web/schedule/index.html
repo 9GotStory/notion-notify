@@ -17,8 +17,6 @@
   ส่วน LIFF ของหน้านี้เป็น "แอป LIFF ตัวที่สอง" (endpoint /schedule/) — ถ้ายังไม่ได้สร้าง
   (ค่าว่าง) หน้าจะทำงานแบบสาธารณะล้วนไปก่อน ไม่พัง
 -->
-<script charset="utf-8" src="../liff-form/sdk.js"></script>
-
 <link rel="stylesheet" href="../liff-form/styles.css">
 <link rel="stylesheet" href="../assets/schedule.css">
 
@@ -51,8 +49,12 @@
   <!-- แถบเชิญเจ้าหน้าที่ล็อกอินแบบแถวเดียว (โชว์เฉพาะ Public View ที่มี LIFF ให้ใช้) -->
   <section id="loginCta" aria-label="เข้าสู่ระบบเจ้าหน้าที่" class="schedule-login hidden">
     <div class="ui-alert ui-alert-info flex flex-wrap items-center justify-between gap-2.5 py-2 text-[0.8125rem]">
-      <p class="min-w-0 flex-1 basis-[9.5rem] leading-snug">เจ้าหน้าที่เข้าสู่ระบบ LINE เพื่อดูผู้รับผิดชอบและผู้ลา</p>
+      <p id="staffPrompt" role="status" class="min-w-0 flex-1 basis-[9.5rem] leading-snug">เจ้าหน้าที่เข้าสู่ระบบ LINE เพื่อดูผู้รับผิดชอบและผู้ลา</p>
       <button id="btnLogin" type="button" class="ui-btn-primary shrink-0 px-3 py-2 text-[0.8125rem] whitespace-nowrap">เข้าสู่ระบบ LINE</button>
+      <button id="btnReconnectLine" type="button" class="hidden ui-btn-secondary px-3 py-2">เชื่อมต่อ LINE ใหม่</button>
+      <button id="btnRetryStaff" type="button" class="hidden ui-btn-secondary px-3 py-2">ตรวจสิทธิ์อีกครั้ง</button>
+      <a id="staffRegister" href="../liff-form/" class="hidden ui-btn-primary px-3 py-2">ลงทะเบียนเจ้าหน้าที่</a>
+      <a id="openScheduleInLine" class="hidden ui-btn-soft px-3 py-2">เปิดตารางงานใน LINE</a>
     </div>
   </section>
 
@@ -108,7 +110,7 @@
 
     <aside id="miniCal" class="hidden ui-card p-2" aria-label="ปฏิทินเดือน"></aside>
 
-    <main id="scheduleMain" class="schedule-main">
+    <main id="scheduleMain" class="schedule-main" tabindex="-1">
       <section id="viewList" tabindex="-1" aria-label="รายการตารางงาน"></section>
 
       <!-- สถานะกำลังโหลด (3 skeleton cards รองรับ prefers-reduced-motion) และผิดพลาด -->
@@ -181,6 +183,7 @@
     category: 'all',  // ตัวกรองประเภท: 'all' | 'tasks' | 'leaves' | 'mine'
     query: '',        // คำค้นหาในเดือนปัจจุบัน (กรองจากแคชโดยไม่ยิง API เพิ่ม)
     liffReady: false, // มี LIFF แอปของหน้านี้ให้ใช้
+    staffIssue: '',   // สถานะเชื่อมต่อ LINE หรือตรวจสิทธิ์เจ้าหน้าที่
     enriching: false, // กำลังตรวจสิทธิ์และดึงข้อมูล Staff View ในฉากหลัง
     showPastDays: false, // กางวันที่ผ่านมาในเดือนปัจจุบัน (พับไว้เป็นค่าเริ่มต้น)
     miniCalOpen: false,  // พับปฏิทินย่อไว้บนมือถือเป็นค่าเริ่มต้นเพื่อให้เห็นงานวันนี้ทันที (บน desktop กางตลอด)
@@ -189,6 +192,11 @@
     currentData: null, // ข้อมูลเดือนล่าสุดที่กำลังแสดง (ใช้ re-render เมื่อสลับพับ/กาง)
   };
   let enrichmentSeq = 0;
+  let enrichingToken = '';
+  let loadingMonth = null; // The current foreground read, or null when idle.
+  let staffCacheVersion = 0;
+  let displayedStaffToken = '';
+  const staffCredentials = new WeakMap();
 
   function icon(name) {
     return '<svg class="schedule-icon" aria-hidden="true"><use href="../assets/schedule-icons.svg#schedule-icon-' + name + '"/></svg>';
@@ -283,8 +291,28 @@
 
   // cache ฝั่งหน้าเว็บแยกตามโหมดที่ใช้ยิง (มี/ไม่มี token) เหมือน cache key ฝั่งเซิร์ฟเวอร์
   // กันข้อมูลเต็มโหมดค้างปนตอน token ตายกลางทางแล้วสลับเดือนไป-กลับ (badge สลับมุมมองมั่วๆ)
-  function cacheKey(month) {
-    return month + (currentToken() ? '_full' : '_pub');
+  function cacheKey(month, token = currentToken()) {
+    return month + (token ? '_full' : '_pub');
+  }
+
+  function staffRequestCurrent_(token, version) {
+    return token === currentToken() && version === staffCacheVersion;
+  }
+
+  function canShowStaffData_(data) {
+    const credential = staffCredentials.get(data);
+    return !!credential && staffRequestCurrent_(credential.token, credential.version);
+  }
+
+  function clearStaffCache_() {
+    staffCacheVersion += 1;
+    Object.keys(state.cache).filter(key => key.endsWith('_full')).forEach(key => delete state.cache[key]);
+  }
+
+  function staffSessionChanged_() {
+    const error = new Error('เซสชัน LINE เปลี่ยนระหว่างโหลดตาราง');
+    error.code = 'STAFF_SESSION_CHANGED';
+    return error;
   }
 
   const SCHEDULE_READ_RETRY_DELAYS_MS = [
@@ -320,10 +348,11 @@
   }
 
   async function fetchMonth(month, options) {
-    const key = cacheKey(month);
-    if (state.cache[key]) return state.cache[key];
+    const token = options?.token ?? currentToken();
+    const cached = state.cache[cacheKey(month, token)];
+    if (cached && (!token || canShowStaffData_(cached))) return cached;
 
-    const token = currentToken();
+    const version = staffCacheVersion;
     const retryTransient =
       !!(options && options.retryTransient === true);
 
@@ -336,6 +365,7 @@
       attempt += 1
     ) {
       try {
+        if (token && !staffRequestCurrent_(token, version)) throw staffSessionChanged_();
         let res;
 
         const controller =
@@ -389,6 +419,10 @@
           // ตกไปที่ public transport error ด้านล่าง
         }
 
+        if (token && !staffRequestCurrent_(token, version)) {
+          reconcileStaffSession_();
+          throw staffSessionChanged_();
+        }
         if (
           !res.ok ||
           !data ||
@@ -408,25 +442,21 @@
             error.status = res.status;
           }
 
+          if (token && (res.status === 401 || res.status === 403 ||
+              error.code === 'UNAUTHORIZED' || error.code === 'UNREGISTERED')) {
+            const code = error.code === 'UNREGISTERED' ? error.code : 'UNAUTHORIZED';
+            rejectStaffAccess_(token, code);
+          }
           throw error;
         }
 
-        // ส่ง token ไปแต่เซิร์ฟเวอร์ตอบกลับเป็นสาธารณะ = token นี้ตายแล้ว — จำไว้ไม่ส่งซ้ำ
-        // ให้ทั้งหน้า (cache key/viewer/badge) เปลี่ยนเป็นสาธารณะอย่างเดียวสมบูรณ์ ไม่สลับกระพริบ
-        // (ถ้า liff ออก token ใหม่ให้ภายหลัง currentToken จะส่งค่าใหม่นั้น แล้วกลับสู่โหมดเจ้าหน้าที่เอง)
-        if (
-          token &&
-          data.full === false &&
-          data.authCode === 'UNAUTHORIZED'
-        ) state.deadToken = token;
+        if (data.full === true && !token) throw staffSessionChanged_();
+        if (data.full === true) staffCredentials.set(data, { token, version });
 
-        // cache ตาม visibility ของ response จริง ไม่ใช่ LIFF state ณ ตอน response กลับ
-        // - public request ที่คาบช่วง LIFF-ready ต้องยังเป็น _pub
-        // - authenticated request ที่ degrade เป็น public ต้องไม่ poison _full
-        const responseCacheKey =
-          month + (data.full === true ? '_full' : '_pub');
-
-        state.cache[responseCacheKey] = data;
+        // เก็บตามระดับข้อมูลที่ได้รับ และเก็บเหตุผล auth ไว้เฉพาะผลของคำขอนั้น
+        const { authCode, ...publicData } = data;
+        state.cache[cacheKey(month, data.full === true ? token : '')] = authCode ? publicData : data;
+        if (token && data.full === false) rejectStaffAccess_(token, authCode);
         return data;
       } catch (error) {
         const canRetry =
@@ -477,7 +507,8 @@
 
   // สถานะปุ่มนำทาง: ปิดทุกปุ่มระหว่างโหลด (กันกดซ้อน — กดเลือกเดือนใหม่ระหว่างโหลดเดิม
   // แล้ว response ช้าของเดือนเก่ามาทับ render ทีหลังได้) และปิดปุ่มที่ชนขอบเขตเดือนอยู่แล้ว
-  function updateNavState(loading) {
+  function updateNavState(readPending) {
+    const loading = !!readPending;
     const bounds = viewBounds();
     const atOldest = monthDiff(todayMonth(), state.month) <= bounds.back;
     const atNewest = monthDiff(todayMonth(), state.month) >= bounds.fwd;
@@ -485,6 +516,7 @@
     $('btnNext').disabled = loading || atNewest;
     $('btnMonth').disabled = loading;
     $('btnRefresh').disabled = loading;
+    $('btnRetryStaff').disabled = loading;
     $('btnToday').disabled = loading;
     if ($('searchInput')) $('searchInput').disabled = loading;
   }
@@ -1094,6 +1126,7 @@
   }
 
   function renderScheduleList_(data, prebuilt) {
+    if (data.full && !reconcileStaffSession_()) return;
     const { filtering, needle, dayBuckets, dates } = prebuilt || buildDayBuckets_(data);
     const isCurrentMonth = !!(state.today && state.month === state.today.slice(0, 7));
     const selectedDate = (state.selectedDate && state.selectedDate.slice(0, 7) === state.month)
@@ -1163,11 +1196,13 @@
   }
 
   function renderMiniCalendarFromData_(data, prebuilt) {
+    if (data.full && !reconcileStaffSession_()) return;
     const { itemsByDate, leavesByDate, dates } = prebuilt || buildDayBuckets_(data);
     renderMiniCalendar(itemsByDate, leavesByDate, dates);
   }
 
   function renderMonth(data) {
+    if (data.full && !reconcileStaffSession_()) return;
     state.currentData = data;
     showStatus('none');
     syncSearchControls_();
@@ -1200,6 +1235,20 @@
     }
   }
 
+  const STAFF_PROMPTS = {
+    LIFF_SLOW: 'การเชื่อมต่อ LINE ใช้เวลานานกว่าปกติ',
+    LIFF_UNAVAILABLE: 'เชื่อมต่อ LINE ไม่สำเร็จ',
+    CHECK_SLOW: 'ตรวจสิทธิ์เจ้าหน้าที่ใช้เวลานานกว่าปกติ',
+    UNAVAILABLE: 'ตรวจสิทธิ์เจ้าหน้าที่ไม่สำเร็จ กรุณาลองอีกครั้ง',
+    UNREGISTERED: 'บัญชี LINE นี้ยังไม่ได้ลงทะเบียนเป็นเจ้าหน้าที่',
+    UNAUTHORIZED: 'เซสชัน LINE หมดอายุ กรุณาเข้าสู่ระบบอีกครั้ง',
+  };
+  const STAFF_ACCESS_WAIT_MS = 5000;
+
+  function staffIssue_(code) {
+    return code === 'UNAUTHORIZED' || code === 'UNREGISTERED' ? code : 'UNAVAILABLE';
+  }
+
   function syncModeBadge_() {
     const badge = $('modeBadge');
     const badgeText = $('modeBadgeText');
@@ -1220,13 +1269,38 @@
     badge.title = title;
     badgeDot.classList.toggle('hidden', mode !== 'checking');
 
-    // ปุ่มล็อกอินโชว์เฉพาะ: Public View + มี LIFF ของหน้านี้ให้ล็อกอิน (ซ่อนระหว่างกำลังตรวจสิทธิ์)
-    $('loginCta').classList.toggle('hidden', state.full || !state.liffReady || state.enriching);
+    const focused = document.activeElement;
+    const wasInRecovery = focused?.closest?.('#loginCta');
+    const issue = state.staffIssue;
+    const reconnect = ['LIFF_SLOW', 'LIFF_UNAVAILABLE', 'CHECK_SLOW'].includes(issue);
+    const canRetry = !state.enriching && ['UNAVAILABLE', 'UNREGISTERED'].includes(issue);
+    const needsSignIn = state.liffReady && !currentToken();
+    const showRecovery = reconnect || canRetry || (!state.enriching && needsSignIn);
+    $('staffPrompt').textContent = STAFF_PROMPTS[issue] || 'เจ้าหน้าที่เข้าสู่ระบบ LINE เพื่อดูผู้รับผิดชอบและผู้ลา';
+    $('loginCta').classList.toggle('hidden', state.full || !showRecovery);
+    $('btnLogin').classList.toggle('hidden', reconnect || canRetry);
+    $('btnReconnectLine').classList.toggle('hidden', !reconnect);
+    $('btnRetryStaff').classList.toggle('hidden', !canRetry);
+    $('staffRegister').classList.toggle('hidden', issue !== 'UNREGISTERED');
+    const openInLine = $('openScheduleInLine');
+    openInLine.classList.toggle('hidden', !(reconnect || canRetry) || !openInLine.getAttribute('href'));
+
+    if (wasInRecovery && !focused.getClientRects().length) focusStaffRecovery_(true);
+  }
+
+  function focusStaffRecovery_(includeAgenda = false) {
+    const targets = ['staffRegister', 'btnRetryStaff', 'btnLogin', 'btnReconnectLine', 'openScheduleInLine'];
+    if (includeAgenda) targets.push('viewList', 'btnRetry', 'scheduleMain');
+    const destination = targets.map($).find(element => !element.disabled && element.getClientRects().length);
+    destination?.focus({ preventScroll: true });
   }
 
   function updateModeBadge(data) {
     state.full = !!data.full;
-    state.viewer = data.viewer || '';
+    state.viewer = state.full ? data.viewer || '' : '';
+    displayedStaffToken = state.full ? staffCredentials.get(data)?.token : '';
+    if (state.full) state.staffIssue = '';
+    else if (data.authCode) state.staffIssue = staffIssue_(data.authCode);
     if (data.viewMonths) state.viewMonths = data.viewMonths; // วงดูตามโหมดจากเซิร์ฟเวอร์ (source of truth เดียว)
     if (!state.full) {
       state.expandedCards.clear();
@@ -1235,6 +1309,82 @@
     syncModeBadge_();
     syncSearchControls_();
     renderFilterChips_(data);
+  }
+
+  function rejectStaffAccess_(token, code) {
+    if (code === 'UNAUTHORIZED') state.deadToken = token;
+    if (state.full && loadingMonth?.token === token) loadingMonth = null;
+    clearStaffCache_();
+    downgradeToPublic_(staffIssue_(code));
+  }
+
+  function downgradeToPublic_(issue) {
+    state.staffIssue = issue;
+    if (!state.full) {
+      // Render the final recovery action when the active staff check finishes.
+      if (!state.enriching) syncModeBadge_();
+      return;
+    }
+
+    state.currentData = null;
+    state.viewMonths = null;
+    for (const id of ['viewList', 'miniCal', 'scheduleWeek', 'filterChips']) $(id).innerHTML = '';
+    toggleMonthPicker(false);
+    $('monthPickerItems').innerHTML = '';
+
+    const publicData = state.cache[cacheKey(state.month, '')];
+    updateModeBadge(publicData || { full: false });
+    if (publicData) {
+      renderMonth(publicData);
+      updateNavState(loadingMonth);
+    } else if (!loadingMonth) {
+      loadPublicFallback_(state.month);
+    }
+  }
+
+  function reconcileStaffSession_() {
+    const token = currentToken();
+    if (!state.full) {
+      const supersededCheck = state.enriching && enrichingToken !== token;
+      if (!supersededCheck && (state.staffIssue !== 'UNAUTHORIZED' || !token)) return true;
+      if (supersededCheck) {
+        cancelStaffCheck_();
+        clearStaffCache_();
+      }
+      state.staffIssue = token ? '' : 'UNAUTHORIZED';
+      syncModeBadge_();
+      resumeStaffCheck_();
+      return false;
+    }
+    if (!displayedStaffToken || displayedStaffToken === token) return true;
+    // An old foreground staff read must not keep the public recovery waiting.
+    if (loadingMonth?.token) loadingMonth = null;
+    clearStaffCache_();
+    downgradeToPublic_(token ? '' : 'UNAUTHORIZED');
+    resumeStaffCheck_();
+    return false;
+  }
+
+  function cancelStaffCheck_() {
+    if (!state.enriching) return;
+    enrichmentSeq += 1;
+    state.enriching = false;
+    enrichingToken = '';
+    if (state.staffIssue === 'CHECK_SLOW') state.staffIssue = '';
+  }
+
+  function resumeStaffCheck_() {
+    if (!loadingMonth && state.currentData && !state.full && !state.enriching && !state.staffIssue) {
+      return enrichCurrentMonth_();
+    }
+  }
+
+  async function loadPublicFallback_(month, recheck = false) {
+    const target = monthAllowed(month) ? month : todayMonth();
+    const loaded = await loadMonth(target, { selection: target === month ? state.selectedDate : 'today', publicOnly: true });
+    // นอกวงเดือนสาธารณะ API คืน error โดยไม่มี authCode จึงตรวจสิทธิ์อีกครั้งหลังแสดงเดือนปัจจุบัน
+    if (recheck && target !== month && state.month === target && currentToken()) enrichCurrentMonth_();
+    return loaded;
   }
 
   // LIFF พร้อมหลังจาก public calendar แสดงแล้ว:
@@ -1246,49 +1396,65 @@
   // ถ้า LINE/roster/leave dependency สะดุด ต้องรักษา public calendar ที่ใช้งานได้ไว้
   async function enrichCurrentMonth_() {
     const month = state.month;
+    const token = currentToken();
 
-    if (!month || !currentToken()) {
+    if (!month || !token) {
       return;
     }
 
     const seq = ++enrichmentSeq;
     state.enriching = true;
+    enrichingToken = token;
+    state.staffIssue = '';
     syncModeBadge_();
+    const slowTimer = setTimeout(() => {
+      if (seq !== enrichmentSeq) return;
+      state.staffIssue = 'CHECK_SLOW';
+      syncModeBadge_();
+    }, STAFF_ACCESS_WAIT_MS);
 
     try {
       const data = await fetchMonth(
         month,
-        { retryTransient: true }
+        { token, retryTransient: true }
       );
 
       // ผู้ใช้อาจเปลี่ยนเดือนไประหว่างรอ staff enrichment
       // response เก่ายัง cache ได้ แต่ห้ามย้อนมาเปลี่ยน mode/render เดือนปัจจุบัน
-      if (state.month !== month) {
-        return;
-      }
+      if (seq !== enrichmentSeq || state.month !== month) return;
 
+      if (data.full && !canShowStaffData_(data)) throw staffSessionChanged_();
       state.enriching = false;
+      enrichingToken = '';
+      if (!data.full) state.staffIssue = staffIssue_(data.authCode);
       updateModeBadge(data);
       renderMonth(data);
       prefetchNeighbors(month);
     } catch (err) {
-      // Public calendar เป็น fallback ที่ใช้งานได้อยู่แล้ว
-      // enrichment failure จึงไม่ใช่ visible page failure
-      console.warn(
-        'schedule staff enrichment failed:',
-        err && (err.code || err.message || err)
-      );
+      if (seq === enrichmentSeq && state.month === month) {
+        const liveToken = currentToken();
+        if (err.code === 'STAFF_SESSION_CHANGED' && token !== liveToken) {
+          state.staffIssue = liveToken ? '' : 'UNAUTHORIZED';
+        } else if (!state.staffIssue || state.staffIssue === 'CHECK_SLOW') {
+          state.staffIssue = staffIssue_(err.code);
+        }
+      }
     } finally {
+      clearTimeout(slowTimer);
       if (seq === enrichmentSeq && state.enriching) {
         state.enriching = false;
+        enrichingToken = '';
         syncModeBadge_();
+        resumeStaffCheck_();
       }
     }
   }
 
   function wakeLiffReady_() {
     state.liffReady = true;
+    state.staffIssue = '';
 
+    if (loadingMonth) return;
     if (state.month && currentToken()) {
       // เข้า background Staff View enrichment ทันทีโดยไม่สลับ badge/loginCta สองจังหวะ
       return enrichCurrentMonth_();
@@ -1362,12 +1528,21 @@
   // โหลดเดือนก่อนหน้า/ถัดไปล่วงหน้าแบบเงียบๆ หลังแสดงผลเดือนปัจจุบันเสร็จ
   // ให้กดไป-กลับได้ทันทีจาก cache (ล้มเหลวก็ไม่เป็นไร — กดปุ่มปกติจะดึงเอง)
   function prefetchNeighbors(month) {
+    const token = state.full ? currentToken() : '';
     [shiftMonth(month, -1), shiftMonth(month, 1)].forEach(m => {
-      if (monthAllowed(m) && !state.cache[cacheKey(m)]) fetchMonth(m).catch(function () {});
+      if (monthAllowed(m)) fetchMonth(m, { token }).catch(function () {});
     });
   }
 
-  async function loadMonth(month, { selection = '' } = {}) {
+  async function loadMonth(month, { selection = '', publicOnly = false, refresh = false } = {}) {
+    const load = { token: '' };
+    loadingMonth = load;
+    const resumeEnrichment = state.enriching && !state.full;
+    const sessionValid = reconcileStaffSession_();
+    const needsRecheck = state.staffIssue === 'UNAVAILABLE' || state.staffIssue === 'UNREGISTERED';
+    const token = publicOnly || resumeEnrichment || !sessionValid || needsRecheck ? '' : currentToken();
+    load.token = token;
+    if (refresh) delete state.cache[cacheKey(month, token)];
     state.today = todayStr(); // คำนวณใหม่ทุกครั้ง — เปิดค้างข้ามเที่ยงคืนแล้วป้าย "วันนี้"/จุด scroll ต้องตามเวลาจริง
     state.month = month;
     state.showPastDays = false;
@@ -1376,90 +1551,87 @@
     state.expandedCards.clear();
     state.currentData = null;
     syncSearchControls_();
-    if (state.enriching) {
-      enrichmentSeq += 1;
-      state.enriching = false;
-      // ถ้ามี token อยู่แล้ว loadMonth จะดึง Staff View ต่อทันที จึงไม่แฟลช loginCta ระหว่างเปลี่ยนเดือน
-      if (!currentToken()) syncModeBadge_();
-    }
+    cancelStaffCheck_();
     toggleMonthPicker(false);
     $('monthLabel').textContent = monthLabel(month);
     syncTodayButton_();
     updateNavState(true); // ปุ่มทุกปุ่มหรี่ลงทันทีที่เริ่มโหลด — เห็นชัดว่าคำสั่งถูกรับแล้ว
     showStatus('loading');
     try {
-      const data = await fetchMonth(
-        month,
-        { retryTransient: true }
-      );
+      const data = await fetchMonth(month, { token, retryTransient: true });
+      if (loadingMonth !== load) return false;
+      if (data.full && !canShowStaffData_(data)) throw staffSessionChanged_();
       updateModeBadge(data);
       renderMonth(data);
       prefetchNeighbors(month);
     } catch (err) {
+      if (loadingMonth !== load) return false;
+      if (!publicOnly && (token || !sessionValid)) {
+        const liveToken = currentToken();
+        const replaced = liveToken && (!sessionValid || token !== liveToken);
+        const issue = liveToken ? 'UNAVAILABLE' : 'UNAUTHORIZED';
+        if (state.full) {
+          clearStaffCache_();
+          downgradeToPublic_(replaced ? '' : issue);
+        } else if (!state.staffIssue && !replaced) {
+          state.staffIssue = issue;
+        }
+        if (!state.currentData) await loadPublicFallback_(month, !!token && state.staffIssue === 'UNAVAILABLE');
+        return;
+      }
       syncModeBadge_();
       $('errorMessage').textContent = err.message || 'เกิดข้อผิดพลาด';
       showStatus('error');
     } finally {
-      updateNavState(false);
+      if (loadingMonth === load) {
+        loadingMonth = null;
+        updateNavState(false);
+        syncModeBadge_();
+        resumeStaffCheck_();
+      }
     }
   }
 
   // ---------- เริ่มทำงาน ----------
 
+  async function initScheduleLiff_(liffId) {
+    if (typeof liff === 'undefined') {
+      await new Promise((resolve, reject) => {
+        const script = document.createElement('script');
+        script.src = '../liff-form/sdk.js';
+        script.onload = resolve;
+        script.onerror = reject;
+        document.head.appendChild(script);
+      });
+    }
+    await liff.init({ liffId });
+  }
+
   async function boot() {
-    // public-first จริง: เริ่มโหลดตารางสาธารณะทันทีโดยที่ state.liffReady ยังเป็น false
-    // ดังนั้น initial request จะไม่ผูกกับ LINE/roster/leave enrichment และไม่ถูก LIFF init บล็อก
     const initialLoad = loadMonth(todayMonth(), { selection: 'today' });
-
-    // เริ่ม LIFF แบบขนานหลัง public request ถูกเริ่มไปแล้ว
-    // แต่ยังไม่เปิด liffReady จนกว่า initial public render จะจบ เพื่อไม่ให้ response
-    // สาธารณะที่กำลังบินอยู่เปลี่ยน cache mode กลางทาง
     const liffId = (CONFIG.SCHEDULE_LIFF_ID || '').trim();
-    let liffInitPromise = null;
+    if (!liffId || liffId.startsWith('__')) return initialLoad;
 
-    if (
-      liffId &&
-      liffId.indexOf('__') !== 0 &&
-      typeof liff !== 'undefined'
-    ) {
-      try {
-        liffInitPromise =
-          liff.init({ liffId: liffId });
-      } catch (err) {
-        // LIFF พังแบบ synchronous → ตารางสาธารณะยังเดินต่อ
-        liffInitPromise = null;
-      }
-    }
+    const liffUrl = /^\d+-[A-Za-z0-9]+$/.test(liffId) ? 'https://liff.line.me/' + liffId : '';
+    $('openScheduleInLine').setAttribute('href', liffUrl);
+    const slowTimer = setTimeout(() => {
+      state.staffIssue = 'LIFF_SLOW';
+      syncModeBadge_();
+    }, STAFF_ACCESS_WAIT_MS);
 
-    // visible calendar มาก่อนเสมอ
+    const connected = initScheduleLiff_(liffId).then(() => true, () => {
+      state.staffIssue = 'LIFF_UNAVAILABLE';
+      syncModeBadge_();
+      return false;
+    }).finally(() => clearTimeout(slowTimer));
     await initialLoad;
-
-    if (liffInitPromise) {
-      // ต่อ wake callback หลัง initial public render เสร็จแล้ว
-      // ถ้า init สำเร็จไปก่อนหน้านี้ Promise จะเรียก callback ใน microtask ถัดไป
-      const readyPromise =
-        liffInitPromise.then(
-          function () {
-            wakeLiffReady_();
-          },
-          function () {
-            // LIFF ใช้ไม่ได้ → คง public mode
-          }
-        );
-
-      // boot ไม่ต้องค้างเพราะ LIFF เกิน 5 วินาที
-      // แต่ readyPromise ยังมี callback อยู่ จึงปลุก UI ได้ถ้า LIFF สำเร็จภายหลัง
-      await Promise.race([
-        readyPromise,
-        new Promise(function (resolve) {
-          setTimeout(resolve, 5000);
-        }),
-      ]);
-    }
+    if (await connected) wakeLiffReady_();
   }
 
   function browseMonth(offset) {
-    return loadMonth(shiftMonth(state.month, offset)).finally(() => $('btnMonth').focus({ preventScroll: true }));
+    return loadMonth(shiftMonth(state.month, offset)).then(current => {
+      if (current !== false) $('btnMonth').focus({ preventScroll: true });
+    });
   }
   $('btnPrev').addEventListener('click', () => browseMonth(-1));
   $('btnNext').addEventListener('click', () => browseMonth(1));
@@ -1474,7 +1646,9 @@
     };
     if (state.month !== targetMonth) {
       state.selectedDate = '';
-      return loadMonth(targetMonth, { selection: 'today' }).then(finishJump);
+      return loadMonth(targetMonth, { selection: 'today' }).then(current => {
+        if (current !== false) finishJump();
+      });
     }
     if (state.selectedDate !== state.today) {
       state.selectedDate = state.today;
@@ -1487,8 +1661,7 @@
   // เซิร์ฟเวอร์ข้าม cache ของเขา (กันถูกยิงรัวกระทบโควตา) ข้อมูลสดที่สุดที่ได้จึงเท่ากับ
   // อายุ cache ฝั่งเซิร์ฟเวอร์ (≤5 นาที) — ต้องการของสดกว่านั้นให้เป็นฟีเจอร์ฝั่งผู้ดูแลเท่านั้น
   $('btnRefresh').addEventListener('click', function () {
-    delete state.cache[cacheKey(state.month)];
-    return loadMonth(state.month, { selection: state.selectedDate });
+    return loadMonth(state.month, { selection: state.selectedDate, refresh: true });
   });
   $('btnMonth').addEventListener('click', function () { toggleMonthPicker(); });
   $('monthPicker').addEventListener('click', function (e) {
@@ -1496,8 +1669,8 @@
     if (!btn) return;
     toggleMonthPicker(false);
     if (btn.dataset.month !== state.month) {
-      return loadMonth(btn.dataset.month).finally(function () {
-        $('btnMonth').focus();
+      return loadMonth(btn.dataset.month).then(current => {
+        if (current !== false) $('btnMonth').focus();
       });
     }
     if (state.selectedDate && state.currentData) {
@@ -1556,7 +1729,7 @@
     if (!button || button.disabled) return;
     state.selectedDate = button.dataset.selectDate;
     renderMonth(state.currentData);
-    $('week-day-' + state.selectedDate).focus({ preventScroll: true });
+    $('week-day-' + state.selectedDate)?.focus({ preventScroll: true });
   });
   $('miniCal').addEventListener('click', function (e) {
     const dateBtn = e.target.closest('[data-select-date]');
@@ -1707,6 +1880,31 @@
   });
   $('btnRetry').addEventListener('click', function () {
     return loadMonth(state.month, { selection: state.selectedDate });
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) reconcileStaffSession_();
+  });
+  window.addEventListener('pageshow', reconcileStaffSession_);
+  window.addEventListener('focus', reconcileStaffSession_);
+
+  $('btnReconnectLine').addEventListener('click', () => location.reload());
+  $('btnRetryStaff').addEventListener('click', async function () {
+    if (loadingMonth || state.enriching) return;
+    if (!currentToken()) {
+      state.staffIssue = 'UNAUTHORIZED';
+      syncModeBadge_();
+      return;
+    }
+
+    const hadFocus = document.activeElement === this;
+    clearStaffCache_();
+    const pending = enrichCurrentMonth_();
+    const interimFocus = document.activeElement;
+    await pending;
+    if (hadFocus && document.activeElement === interimFocus && !state.full && !state.enriching) {
+      if (!this.disabled && this.getClientRects().length) this.focus({ preventScroll: true });
+      else focusStaffRecovery_();
+    }
   });
   $('btnLogin').addEventListener('click', function () {
     this.disabled = true;
