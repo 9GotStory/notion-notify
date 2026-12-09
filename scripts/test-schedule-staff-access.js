@@ -21,7 +21,8 @@ async page => {
   let holdNeighbor = false;
   const staffName = 'พิม ทดสอบ';
   const staffDetails = 'รายละเอียดภายในทดสอบ';
-  const staffOnly = page.getByText(/พิม ทดสอบ|รายละเอียดภายในทดสอบ|วันเกิดทดสอบ/);
+  const staffOnly = page.getByText(/พิม ทดสอบ|รายละเอียดภายในทดสอบ|วันเกิดทดสอบ|ชนวันลา/);
+  const assigneeOnLeave = name => agenda.getByText(name + ' · ลา', { exact: true });
   const token = 'synthetic-staff-session';
   const replacementToken = 'synthetic-replacement-session';
   const replacementName = 'นิด ทดสอบ';
@@ -106,7 +107,8 @@ async page => {
     return route.fulfill({ json: {
       ok: true, month: request.month, full, viewMonths: full ? { back: -12, fwd: 12 } : monthBounds,
       items: monthTask ? [
-        full ? { ...monthTask, assignees: assignee, details: assignee === staffName ? staffDetails : 'ข้อมูลของเซสชันใหม่' } : monthTask,
+        full ? { ...monthTask, assignees: assignee, assigneesOnLeave: [assignee],
+          details: assignee === staffName ? staffDetails : 'ข้อมูลของเซสชันใหม่' } : monthTask,
         ...(full ? [{ date: monthTask.date, title: 'วันเกิดทดสอบ', isBirthday: true }] : []),
       ] : [],
       leaves: full && monthTask ? [{ date: monthTask.date, name: assignee, type: 'ลาพักผ่อน' }] : [],
@@ -189,7 +191,8 @@ async page => {
   await retry.click();
   await recheck;
   await badge.getByText('เจ้าหน้าที่', { exact: true }).waitFor();
-  await page.getByText(staffName, { exact: true }).first().waitFor();
+  await assigneeOnLeave(staffName).waitFor();
+  await agenda.getByText('งานที่ชนวันลา 1 งาน', { exact: true }).waitFor();
   if (!await agenda.evaluate(region => region === document.activeElement)) {
     throw new Error('A successful retry must leave keyboard focus in the agenda when staff recovery controls disappear');
   }
@@ -220,7 +223,7 @@ async page => {
       }
       const surfaces = document.querySelectorAll('#viewList, #scheduleWeek, #miniCal, #filterChips');
       for (const surface of surfaces) {
-        if (/พิม ทดสอบ|รายละเอียดภายในทดสอบ|วันเกิดทดสอบ|ผู้ลาอนุมัติแล้ว|มีวันลา/.test(surface.innerHTML)) {
+        if (/พิม ทดสอบ|รายละเอียดภายในทดสอบ|วันเกิดทดสอบ|ผู้ลาอนุมัติแล้ว|มีวันลา|ชนวันลา/.test(surface.innerHTML)) {
           window.staffAppearedInPublic = true;
         }
       }
@@ -231,7 +234,10 @@ async page => {
   const lateResponse = page.waitForResponse(response => response.url() === api &&
     response.request().postDataJSON().month === '2026-12' && response.request().postDataJSON().accessToken === token);
   releaseCheck();
-  await lateResponse;
+  const lateData = await (await lateResponse).json();
+  if (!lateData.full || lateData.items[0]?.assigneesOnLeave?.[0] !== staffName) {
+    throw new Error('The delayed authorized response must contain a conflict for the selected day');
+  }
   // A subsequent public refresh must use the public projection and send no rejected token.
   const publicRefresh = page.waitForRequest(request => request.url() === api && request.postDataJSON().month === '2026-12');
   await page.getByRole('button', { name: 'รีเฟรชตารางงาน' }).click();
@@ -268,7 +274,7 @@ async page => {
   await page.goto(entry);
   await page.waitForFunction(() => typeof window.finishSyntheticInit === 'function');
   await page.evaluate(() => window.finishSyntheticInit());
-  await page.getByText(staffName, { exact: true }).first().waitFor();
+  await assigneeOnLeave(staffName).waitFor();
 
   const replacement = pauseMonth('2026-12', replacementToken);
   try {
@@ -283,8 +289,8 @@ async page => {
     replacement.release();
   }
   await badge.getByText('เจ้าหน้าที่', { exact: true }).waitFor();
-  await page.getByText(replacementName, { exact: true }).first().waitFor();
-  if (await page.getByText(staffName, { exact: true }).count() || await page.evaluate(() => window.syntheticLogout)) {
+  await assigneeOnLeave(replacementName).waitFor();
+  if (await page.getByText(staffName).count() || await page.evaluate(() => window.syntheticLogout)) {
     throw new Error('Rechecking a replacement credential must not restore the prior session or sign the reader out');
   }
 
@@ -296,7 +302,7 @@ async page => {
     request.postDataJSON().month === '2026-12' && request.postDataJSON().accessToken === replacementToken);
   await setLineToken(replacementToken, 'pageshow');
   await returningSession;
-  await page.getByText(replacementName, { exact: true }).first().waitFor();
+  await assigneeOnLeave(replacementName).waitFor();
   await pendingDenial.requested;
 
   // An old Staff View month read and a superseded staff check must not hold
@@ -333,7 +339,7 @@ async page => {
       intermediate.release();
       for (const response of await Promise.all(staleResponses)) await response.finished();
       await badge.getByText('กำลังตรวจสิทธิ์…', { exact: true }).waitFor();
-      if (await staffOnly.count() || await page.getByText(replacementName, { exact: true }).count() ||
+      if (await staffOnly.count() || await page.getByText(replacementName).count() ||
           await week.getByRole('button', { name: /มีวันลา/ }).count()) {
         throw new Error('A superseded session must not replace the visible public projection');
       }
@@ -341,7 +347,7 @@ async page => {
       latest.release();
     }
     await badge.getByText('เจ้าหน้าที่', { exact: true }).waitFor();
-    await page.getByText(latestName, { exact: true }).first().waitFor();
+    await assigneeOnLeave(latestName).waitFor();
   } finally {
     oldMonth.release();
     intermediate.release();

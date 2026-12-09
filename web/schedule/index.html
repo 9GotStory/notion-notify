@@ -705,11 +705,13 @@
         '</div>';
     }
 
+    const titleId = 'task-title-' + cardKey;
+    const conflictFocus = onLeaveList.length ? ' tabindex="-1" aria-labelledby="' + titleId + '"' : '';
     return (
-      '<article id="task-' + cardKey + '" data-entry-type="task" class="schedule-task">' +
+      '<article id="task-' + cardKey + '" data-entry-type="task" class="schedule-task"' + conflictFocus + '>' +
         time +
         '<div class="schedule-task-body">' +
-          '<h3>' + escapeHtml(item.title) + '</h3>' +
+          '<h3 id="' + titleId + '">' + escapeHtml(item.title) + '</h3>' +
           locationRow +
           assigneeList +
           rangePill +
@@ -736,7 +738,8 @@
     if (!count) return '';
     return '<div class="schedule-conflicts">' +
       '<p>' + icon('warning') + '<span>งานที่ชนวันลา ' + count + ' งาน</span></p>' +
-      '<a href="#task-' + date + '-' + firstConflict + '">ดูงานที่ชนวันลา' + icon('next') + '</a>' +
+      '<button type="button" data-focus-conflict="task-' + date + '-' + firstConflict + '">ดูงานที่ชนวันลา' +
+        icon('next') + '</button>' +
       '</div>';
   }
 
@@ -917,7 +920,7 @@
       '<section class="' + (date === state.selectedDate ? 'schedule-selected-day' : style.section) + '" id="d-' + date + '" data-day-section="' + variant + '">' +
         dayHeader(date, counts, variant) +
         emptyDayHtml +
-        (date === state.selectedDate && !filtering ? renderConflictSummary(date, sortedTasks) : '') +
+        (date === state.selectedDate ? renderConflictSummary(date, sortedTasks) : '') +
         sortedTasks.map((item, idx) => itemCard(item, date + '-' + idx)).join('') +
         availabilityHtml +
         sortedBirthdays.map(birthdayBanner).join('') +
@@ -1843,6 +1846,15 @@
     if (nextDateBtn) nextDateBtn.focus();
   });
   $('viewList').addEventListener('click', function (e) {
+    const conflictBtn = e.target.closest('[data-focus-conflict]');
+    if (conflictBtn) {
+      if (!state.full || !reconcileStaffSession_()) return;
+      const task = $(conflictBtn.dataset.focusConflict);
+      if (!task) return;
+      task.focus({ preventScroll: true });
+      scrollToElement_(task);
+      return;
+    }
     const clearAllBtn = e.target.closest('[data-clear-filters]');
     if (clearAllBtn) {
       state.selectedDate = '';

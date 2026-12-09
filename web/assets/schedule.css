@@ -277,11 +277,11 @@
   margin: 0 -.15rem .875rem;
   min-height: 3.3125rem;
 }
-.schedule-conflicts :where(p, a) { display: inline-flex; align-items: center; gap: .45em; }
+.schedule-conflicts :where(p, button) { display: inline-flex; align-items: center; gap: .45em; }
 .schedule-conflicts p { font-weight: 700; }
-.schedule-conflicts a { min-height: 2.75rem; gap: .25em; }
-.schedule-conflicts a svg { width: 1.35em; height: 1.35em; }
-.schedule-conflicts a:hover { text-decoration: underline; }
+.schedule-conflicts button { min-width: 2.75rem; min-height: 2.75rem; gap: .25em; cursor: pointer; }
+.schedule-conflicts button svg { width: 1.35em; height: 1.35em; }
+.schedule-conflicts button:hover { text-decoration: underline; }
 .schedule-conflicts p svg { width: 1.45em; height: 1.45em; }
 .schedule-task {
   position: relative;
@@ -292,6 +292,7 @@
   min-height: 6.1875rem;
   align-items: start;
 }
+.schedule-task:focus { outline: 2px solid var(--schedule-pine); outline-offset: 2px; }
 .schedule-task::after {
   content: "";
   position: absolute;
