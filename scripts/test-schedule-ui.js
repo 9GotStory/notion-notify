@@ -288,6 +288,7 @@ async function run() {
     ui.state.deadToken = '';
     ui.state.cache = {};
     ui.state.viewMonths = null;
+    ui.state.publicViewMonths = null;
     ui.state.full = false;
     ui.state.viewer = '';
     ui.state.mine = false;
@@ -3863,8 +3864,9 @@ async function run() {
       }
 
       // 2. Auth degrades to Public View on month switch while staff-only chip (leaves) is active -> resets to all & hides staff chips
+      await flushAsync();
       degradeNextMonth = true;
-      await ui.loadMonth('2027-06');
+      await ui.loadMonth('2027-06', { refresh: true });
 
       if (ui.state.full !== false) {
         persistFailures.push('auth degradation must switch state.full to false');
@@ -3888,8 +3890,9 @@ async function run() {
 
       await ui.loadMonth('2027-04');
       filterChips.listeners.click({ target: makeFakeFilterChip('mine') });
+      await flushAsync();
       degradeNextMonth = true;
-      await ui.loadMonth('2027-05');
+      await ui.loadMonth('2027-05', { refresh: true });
 
       if (ui.state.category !== 'all') {
         persistFailures.push('auth degradation to Public View must reset staff-only chip (mine) to all; got=' + ui.state.category);
@@ -3904,8 +3907,9 @@ async function run() {
 
       await ui.loadMonth('2027-04');
       filterChips.listeners.click({ target: makeFakeFilterChip('tasks') });
+      await flushAsync();
       degradeNextMonth = true;
-      await ui.loadMonth('2027-05');
+      await ui.loadMonth('2027-05', { refresh: true });
 
       if (ui.state.category !== 'tasks') {
         persistFailures.push('non-staff chip (tasks) must persist even if Staff View degrades to Public View; got=' + ui.state.category);

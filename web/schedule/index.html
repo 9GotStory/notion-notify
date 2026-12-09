@@ -177,6 +177,7 @@
     today: '',        // 'yyyy-MM-dd' ตามเวลาท้องถิ่น
     monthPrefetches: new Map(),
     cache: {},        // เก็บผลต่อเดือน เลื่อนไป-กลับไม่ต้องดึงซ้ำ
+    publicViewMonths: null, // Last Public View range applied from the Schedule API.
     viewMonths: null, // วงเดือนที่ดูได้ {back, fwd} ตามโหมด — null = ยังไม่มี response ใช้ค่าเริ่มต้นสาธารณะ
     deadToken: '',    // token ที่เซิร์ฟเวอร์ปฏิเสธไปแล้ว — ห้ามส่งซ้ำจนกว่า liff จะออกค่าใหม่ (ต่างค่า) มา
     full: false,      // โหมดเจ้าหน้าที่ (เห็นครบทุกฟิลด์)
@@ -1342,6 +1343,7 @@
     displayedStaffToken = state.full ? staffCredentials.get(data)?.token : '';
     if (state.full) state.staffIssue = '';
     else if (data.authCode) state.staffIssue = staffIssue_(data.authCode);
+    if (!state.full && data.viewMonths) state.publicViewMonths = data.viewMonths;
     if (data.viewMonths) state.viewMonths = data.viewMonths; // วงดูตามโหมดจากเซิร์ฟเวอร์ (source of truth เดียว)
     if (!state.full) {
       state.expandedCards.clear();
@@ -1374,13 +1376,12 @@
     }
 
     state.currentData = null;
-    state.viewMonths = null;
+    state.viewMonths = state.publicViewMonths;
     for (const id of ['viewList', 'miniCal', 'scheduleWeek', 'filterChips']) $(id).innerHTML = '';
     toggleMonthPicker(false);
     $('monthPickerItems').innerHTML = '';
 
     const publicData = cachedMonthForView_(state.month, '');
-    if (publicData?.viewMonths) state.viewMonths = publicData.viewMonths;
     if (publicData && monthAllowed(state.month)) {
       renderLoadedMonth_(publicData);
       updateNavState(loadingMonth);
@@ -1601,6 +1602,10 @@
   }
 
   async function loadMonth(month, { selection = '', publicOnly = false, refresh = false } = {}) {
+    const focused = document.activeElement;
+    if (focused?.closest?.('#monthPicker, #scheduleWeek, #btnToday')) {
+      $('scheduleMain').focus({ preventScroll: true });
+    }
     const load = { token: '' };
     loadingMonth = load;
     const resumeEnrichment = state.enriching && !state.full;
@@ -1739,12 +1744,12 @@
   $('monthPicker').addEventListener('click', function (e) {
     const btn = e.target.closest('[data-month]');
     if (!btn || loadingMonth || !reconcileStaffSession_() || !monthAllowed(btn.dataset.month)) return;
-    toggleMonthPicker(false);
     if (btn.dataset.month !== state.month) {
       return loadMonth(btn.dataset.month).then(current => {
         if (current !== false) $('btnMonth').focus();
       });
     }
+    toggleMonthPicker(false);
     if (state.selectedDate && state.currentData) {
       state.selectedDate = '';
       renderMonth(state.currentData);
@@ -1804,7 +1809,8 @@
     if (!monthAllowed(month)) return;
     const focusDay = () => {
       const active = document.activeElement;
-      if (active && active !== button && active !== document.body && active.id !== button.id) return;
+      if (active && active !== button && active !== document.body && active !== $('scheduleMain') &&
+          active.id !== button.id) return;
       const destination = !state.currentData ? $('btnRetry') : ($('week-day-' + state.selectedDate) || $('btnMonth'));
       destination.focus({ preventScroll: true });
     };

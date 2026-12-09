@@ -15,6 +15,7 @@ async page => {
   const requests = [];
   let staffConfigured = false;
   let failAugust = false;
+  let denyStaffAugust = false;
   let hold;
 
   function holdAugust(full = false, items = null) {
@@ -55,9 +56,9 @@ async page => {
     const request = route.request().postDataJSON();
     requests.push(request);
     const { month } = request;
-    const full = request.accessToken === token;
+    const staffRequest = request.accessToken === token;
     let heldItems;
-    if (month === '2026-08' && hold?.full === full) {
+    if (month === '2026-08' && hold?.full === staffRequest) {
       const paused = hold;
       hold = null;
       heldItems = paused.items;
@@ -68,18 +69,29 @@ async page => {
       failAugust = false;
       return route.fulfill({ status: 503, json: { ok: false, error: 'Synthetic month failure' } });
     }
+    const authCode = staffRequest && month === '2026-08' && denyStaffAugust ? 'UNAUTHORIZED' : '';
+    if (authCode) denyStaffAugust = false;
+    const full = staffRequest && !authCode;
+    const firstMonth = full ? '2026-07' : '2026-08';
+    const lastMonth = full ? '2026-11' : '2026-10';
+    if (month < firstMonth || month > lastMonth) {
+      return route.fulfill({ json: { ok: false, error: 'เดือนอยู่นอกช่วงที่เปิดให้ดู' } });
+    }
+
     const items = {
       '2026-07': [{ date: '2026-07-01', time: '09:00', title: 'งานเดือนกรกฎาคม' }],
       '2026-08': [{ date: '2026-08-30', time: '08:00', title: 'งานวันอาทิตย์' }],
       '2026-09': [{ date: '2026-09-01', time: '08:30', title: publicTask }],
       '2026-10': [{ date: '2026-10-01', time: '08:30', title: 'งานเดือนตุลาคม' }],
+      '2026-11': [{ date: '2026-11-01', time: '08:30', title: 'งานเดือนพฤศจิกายน' }],
     };
     const leaves = full && month === '2026-08'
       ? [{ date: '2026-08-30', name: 'พิม ทดสอบ', type: 'ลาพักผ่อน' }]
       : [];
     await route.fulfill({ json: { ok: true, month, full,
       viewMonths: full ? { back: -2, fwd: 2 } : { back: -1, fwd: 1 },
-      items: heldItems || items[month] || [], leaves } });
+      items: heldItems || items[month] || [], leaves,
+      ...(authCode ? { authCode } : {}) } });
   });
 
   const initialAugust = holdAugust();
@@ -198,6 +210,58 @@ async page => {
   await heading(publicTask).waitFor();
   if (requests.some(request => request.month === '2026-07' && !request.accessToken)) {
     throw new Error('Losing Staff View at a staff-only month must recover to a permitted public month');
+  }
+
+  // Staff-only November is inside the default Public View window but outside
+  // the narrower public bounds already returned by this Schedule API.
+  await page.goto(entry);
+  await badge.getByText('เจ้าหน้าที่', { exact: true }).waitFor();
+  await chooseMonth(now, 'พฤศจิกายน 2569');
+  await heading('งานเดือนพฤศจิกายน').waitFor();
+  await page.evaluate(() => {
+    window.syntheticStaffToken = '';
+    window.dispatchEvent(new Event('focus'));
+  });
+  await badge.getByText('มุมมองทั่วไป', { exact: true }).waitFor();
+  await heading(publicTask).waitFor();
+  if (requests.some(request => request.month === '2026-11' && !request.accessToken)) {
+    throw new Error('Public recovery must use the Public View bounds returned by the Schedule API');
+  }
+
+  for (const control of ['day', 'previous']) {
+    // Hold the background Staff read so the foreground read receives the denial.
+    const pendingStaffAugust = holdAugust(true);
+    await page.goto(entry);
+    await pendingStaffAugust.requested;
+    await badge.getByText('เจ้าหน้าที่', { exact: true }).waitFor();
+    denyStaffAugust = true;
+    try {
+      if (control === 'day') {
+        await day(/วันอาทิตย์.*30 ส.ค.*กำลังโหลด/).press('Enter');
+      } else {
+        await page.getByRole('button', { name: now, exact: true }).press('Enter');
+        await picker.getByRole('button', { name: 'เดือนก่อนหน้า' }).press('Enter');
+      }
+      await badge.getByText('มุมมองทั่วไป', { exact: true }).waitFor();
+      await heading('งานวันอาทิตย์').waitFor();
+      if (!await page.getByRole('main').evaluate(main => main === document.activeElement)) {
+        throw new Error('Keyboard focus must remain in the schedule when a Staff View navigation recovers publicly');
+      }
+
+      const staleResponse = page.waitForResponse(response =>
+        response.url() === api && response.request().postDataJSON().month === '2026-08' &&
+        response.request().postDataJSON().accessToken === token);
+      const search = page.getByRole('searchbox');
+      await search.focus();
+      pendingStaffAugust.release();
+      await (await staleResponse).finished();
+      await page.evaluate(() => new Promise(requestAnimationFrame));
+      if (!await search.evaluate(box => box === document.activeElement)) {
+        throw new Error('A stale Staff View response must leave the reader’s keyboard focus in place');
+      }
+    } finally {
+      pendingStaffAugust.release();
+    }
   }
 
   const lateStaffAugust = holdAugust(true);
