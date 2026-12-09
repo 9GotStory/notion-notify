@@ -124,7 +124,7 @@ async page => {
   check(!(await agenda.getByText(/งานที่ชนวันลา|พิม ทดสอบ · ลา/).count()), 'Conflict belongs to its projected day');
 
   await week.getByRole('button', { name: /วันอาทิตย์/ }).click();
-  await agenda.getByText('ไม่มีรายการตามตารางในวันนี้', { exact: true }).waitFor();
+  await agenda.getByText('ไม่มีรายการตามตารางในวันที่เลือก', { exact: true }).waitFor();
   await page.getByRole('button', { name: 'กลับไปวันนี้' }).click();
   const filters = page.locator('summary').filter({ hasText: 'กรองตามประเภท' });
   await filters.click();

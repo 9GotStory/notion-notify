@@ -201,6 +201,11 @@
   border-radius: 0;
   background: currentColor;
 }
+.schedule-search-scope {
+  margin: .25rem 0 0 .125rem;
+  color: var(--schedule-pine);
+  font-size: .875rem;
+}
 .schedule-search { position: relative; flex: 1 1 12rem; min-width: 0; }
 .schedule-search > .schedule-icon {
   position: absolute;
