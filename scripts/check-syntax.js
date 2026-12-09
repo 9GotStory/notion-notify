@@ -523,7 +523,7 @@ function checkScheduleFilterContracts() {
     "names.indexOf(state.viewer) !== -1 || names.indexOf('ทุกคน') !== -1",
     'row.name === state.viewer',
     'function prefetchNeighbors(month)',
-    'if (monthAllowed(m)) fetchMonth(m, { token })',
+    'promise: fetchMonth(neighbor, { token, prefetch: true })',
   ];
   const pageMissing = pageRequired.filter(value => !page.includes(value));
   if (pageMissing.length) {
@@ -636,7 +636,7 @@ function checkScheduleUxContracts() {
   const page = fs.readFileSync(path.join(root, pageFile), 'utf8');
   const required = [
     'id="miniCal"',
-    'function renderMiniCalendar(byDate, leavesByDate, dates)',
+    'function renderMiniCalendar(byDate, leavesByDate, dates, datesWithEntries)',
     'data-mini-cal-toggle="true"',
     'data-mini-cal-legend="true"',
     "$('btnMiniCalToggle').addEventListener('click'",

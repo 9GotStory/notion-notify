@@ -283,10 +283,12 @@ async function run() {
 
   function resetScheduleState() {
     ui.state.staffIssue = '';
+    ui.state.monthPrefetches.clear();
     ui.state.liffReady = false;
     ui.state.deadToken = '';
     ui.state.cache = {};
     ui.state.viewMonths = null;
+    ui.state.publicViewMonths = null;
     ui.state.full = false;
     ui.state.viewer = '';
     ui.state.mine = false;
@@ -3794,6 +3796,9 @@ async function run() {
   // --------------------------------------------------------
   {
     const persistFailures = [];
+    const originalDate = context.Date;
+    // The requested months must stay within the Public View window after a downgrade.
+    context.Date = createFixedDateClass(originalDate, '2026-12-08T03:00:00Z');
     const originalIsLoggedIn = context.liff.isLoggedIn;
     const originalGetAccessToken = context.liff.getAccessToken;
 
@@ -3810,7 +3815,7 @@ async function run() {
         if (degradeNextMonth) {
           return okScheduleResponse(body.month, {
             full: false,
-            authCode: 'UNAUTHORIZED',
+            ...(body.accessToken ? { authCode: 'UNAUTHORIZED' } : {}),
             viewMonths: { back: -1, fwd: 6 },
             items: [
               { date: body.month + '-06', time: '09:00', title: 'งานสาธารณะเดือนที่สาม' },
@@ -3831,19 +3836,19 @@ async function run() {
         });
       };
 
-      await ui.loadMonth('2027-07');
+      await ui.loadMonth('2027-04');
       const miniCal = document.getElementById('miniCal');
       const filterChips = document.getElementById('filterChips');
       const searchInput = document.getElementById('searchInput');
       const viewList = document.getElementById('viewList');
 
-      miniCal.listeners.click({ target: makeFakeDateBtn('2027-07-05') });
+      miniCal.listeners.click({ target: makeFakeDateBtn('2027-04-05') });
       filterChips.listeners.click({ target: makeFakeFilterChip('leaves') });
       searchInput.value = 'สมชาย';
       searchInput.listeners.input({ target: searchInput });
 
-      // Navigate to next month (2027-08) while still authenticated
-      await ui.loadMonth('2027-08');
+      // Navigate to next month (2027-05) while still authenticated
+      await ui.loadMonth('2027-05');
 
       if (ui.state.selectedDate !== '') {
         persistFailures.push('switching months must clear selectedDate');
@@ -3854,13 +3859,14 @@ async function run() {
       if (ui.state.category !== 'leaves') {
         persistFailures.push('switching months while authenticated must preserve active category chip (leaves); got=' + ui.state.category);
       }
-      if (!viewList.innerHTML.includes('ลาพักผ่อน') || viewList.innerHTML.includes('งานประจำเดือน 2027-08')) {
+      if (!viewList.innerHTML.includes('ลาพักผ่อน') || viewList.innerHTML.includes('งานประจำเดือน 2027-05')) {
         persistFailures.push('preserved leaves chip must filter the newly loaded month immediately');
       }
 
       // 2. Auth degrades to Public View on month switch while staff-only chip (leaves) is active -> resets to all & hides staff chips
+      await flushAsync();
       degradeNextMonth = true;
-      await ui.loadMonth('2027-09');
+      await ui.loadMonth('2027-06', { refresh: true });
 
       if (ui.state.full !== false) {
         persistFailures.push('auth degradation must switch state.full to false');
@@ -3882,10 +3888,11 @@ async function run() {
       context.liff.getAccessToken = () => 'staff-persist-token-2';
       degradeNextMonth = false;
 
-      await ui.loadMonth('2027-07');
+      await ui.loadMonth('2027-04');
       filterChips.listeners.click({ target: makeFakeFilterChip('mine') });
+      await flushAsync();
       degradeNextMonth = true;
-      await ui.loadMonth('2027-08');
+      await ui.loadMonth('2027-05', { refresh: true });
 
       if (ui.state.category !== 'all') {
         persistFailures.push('auth degradation to Public View must reset staff-only chip (mine) to all; got=' + ui.state.category);
@@ -3898,10 +3905,11 @@ async function run() {
       context.liff.getAccessToken = () => 'staff-persist-token-3';
       degradeNextMonth = false;
 
-      await ui.loadMonth('2027-07');
+      await ui.loadMonth('2027-04');
       filterChips.listeners.click({ target: makeFakeFilterChip('tasks') });
+      await flushAsync();
       degradeNextMonth = true;
-      await ui.loadMonth('2027-08');
+      await ui.loadMonth('2027-05', { refresh: true });
 
       if (ui.state.category !== 'tasks') {
         persistFailures.push('non-staff chip (tasks) must persist even if Staff View degrades to Public View; got=' + ui.state.category);
@@ -3911,20 +3919,22 @@ async function run() {
       fetchImpl = async () => {
         throw new Error('temporary failure');
       };
-      await ui.loadMonth('2027-09');
+      // A refresh exercises the failing read even when June was prefetched.
+      await ui.loadMonth('2027-06', { refresh: true });
       if (!document.getElementById('filterControls').classList.contains('hidden')) {
         persistFailures.push('filterControls must hide during error state so stale counts are not interactive');
       }
-      fetchImpl = async () => okScheduleResponse('2027-09', {
+      fetchImpl = async () => okScheduleResponse('2027-06', {
         full: false,
         viewMonths: { back: -1, fwd: 6 },
-        items: [{ date: '2027-09-05', time: '09:00', title: 'ฟื้นตัวหลังผิดพลาด' }],
+        items: [{ date: '2027-06-05', time: '09:00', title: 'ฟื้นตัวหลังผิดพลาด' }],
       });
-      await ui.loadMonth('2027-09');
+      await ui.loadMonth('2027-06');
       if (document.getElementById('filterControls').classList.contains('hidden')) {
         persistFailures.push('filterControls must reappear after recovering from error state');
       }
     } finally {
+      context.Date = originalDate;
       context.liff.isLoggedIn = originalIsLoggedIn;
       context.liff.getAccessToken = originalGetAccessToken;
       resetScheduleState();
