@@ -969,6 +969,50 @@ const webappVerifierSources = [fs.readFileSync(path.resolve(__dirname, '../apps/
 testLineVerifier('main', mainVerifierSources, token => 'verifyLineToken_("' + token + '")');
 testLineVerifier('webapp', webappVerifierSources, token => 'verifyAdminLineToken_("' + token + '")');
 
+{
+  let lineStatus = 400;
+  const scheduleContext = vm.createContext({
+    console: { error() {} },
+    Utilities: context.Utilities,
+    PropertiesService: { getScriptProperties: () => ({ getProperty: () => 'synthetic-channel' }) },
+    CacheService: { getScriptCache: () => ({ get: () => null, put() {} }) },
+    UrlFetchApp: {
+      fetch(url) {
+        const isVerify = url.startsWith('https://api.line.me/oauth2/v2.1/verify?');
+        return {
+          getResponseCode: () => isVerify ? lineStatus : 200,
+          getContentText: () => JSON.stringify(isVerify
+            ? { client_id: 'synthetic-channel', expires_in: 60 }
+            : { userId: 'U-synthetic' }),
+        };
+      },
+    },
+    SpreadsheetApp: {
+      getActive: () => ({
+        getSheetByName(name) {
+          if (name === 'Staff') return { getLastRow: () => 2 };
+          throw new Error('Exception: synthetic settings outage');
+        },
+      }),
+    },
+  });
+  for (const source of mainVerifierSources) vm.runInContext(source, scheduleContext);
+  const read = () => vm.runInContext(`handleApiRequest_({
+    apiAction: 'schedule', month: Utilities.formatDate(new Date(), 'Asia/Bangkok', 'yyyy-MM'),
+    accessToken: 'synthetic-schedule-session',
+  })`, scheduleContext);
+
+  for (const [status, expectedAuthCode] of [[400, 'UNAUTHORIZED'], [200, 'UNREGISTERED'], [503, 'LINE_UNAVAILABLE']]) {
+    lineStatus = status;
+    const result = read();
+    if (result.ok !== false || result.code !== 'UPSTREAM_ERROR' || result.authCode !== expectedAuthCode) {
+      console.error('FAIL testScheduleFailurePreservesAccessOutcome for LINE status ' + status);
+      process.exitCode = 1;
+    }
+  }
+  if (!process.exitCode) console.log('PASS testScheduleFailurePreservesAccessOutcome');
+}
+
 // Schedule is public-first, but a supplied LINE token can fail for
 // materially different reasons. The backend must preserve that distinction
 // when it intentionally degrades the response to public mode.
@@ -1040,7 +1084,7 @@ testLineVerifier('webapp', webappVerifierSources, token => 'verifyAdminLineToken
     'function scheduleAuthFallbackCode_(err)',
     'authCode = scheduleAuthFallbackCode_(err)',
     "authCode = 'UNREGISTERED'",
-    'if (authCode) result.authCode = authCode;',
+    'result.authCode = authCode;',
   ];
 
   for (const marker of wiringRequired) {
