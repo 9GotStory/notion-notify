@@ -143,7 +143,7 @@ vm.runInContext(`(function () {
     assertEqual_(publicView.items.map(row => row.date).join(','), '2026-12-08,2026-12-09');
     assertFalse_(publicView.items.some(row => 'assigneesOnLeave' in row || 'assignees' in row));
     assertEqual_(publicView.leaves.length, 0);
-    console.log('PASS testSchedulePerDayConflictProjection');
+    console.log('PASS testSchedulePerDayAssigneeLeaveConflictProjection');
   } finally {
     Object.assign(globalThis, originals);
   }

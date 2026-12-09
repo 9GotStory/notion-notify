@@ -108,7 +108,7 @@ async page => {
   await filters.click();
   check(await search.inputValue() === 'ช่วงบ่าย' &&
     await taskCategory.getAttribute('aria-pressed') === 'true' &&
-    await week.getByRole('button', { name: /วันอังคาร.*8 ธ.ค./ }).getAttribute('aria-current') === 'date',
+    await week.getByRole('button', { name: /วันอังคาร.*8 ธ.ค./ }).getAttribute('aria-pressed') === 'true',
     'The summary action must preserve the selected date, category and query');
   await taskCategory.press('Escape');
   await search.fill('งานตามเวลา');
