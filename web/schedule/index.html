@@ -209,8 +209,8 @@
   const staffCredentials = new WeakMap();
   const staleScheduleData = new WeakSet();
 
-  function icon(name) {
-    return '<svg class="schedule-icon" aria-hidden="true"><use href="../assets/schedule-icons.svg#schedule-icon-' + name + '"/></svg>';
+  function icon(name, className = 'schedule-icon') {
+    return '<svg class="' + className + '" aria-hidden="true"><use href="../assets/schedule-icons.svg#schedule-icon-' + name + '"/></svg>';
   }
 
   function $(id) { return document.getElementById(id); }
@@ -790,6 +790,8 @@
     const token = state.full ? currentToken() : '';
     let hasPending = false;
     let hasUnavailable = false;
+    let hasMyWork = false;
+    const myWorkMarker = icon('star', 'schedule-marker-mine');
     const cells = weekDates_().map((date, index) => {
       const month = date.slice(0, 7);
       const allowed = monthAllowed(month);
@@ -799,21 +801,25 @@
       const unavailable = !monthData && allowed && !pending;
       hasPending ||= pending;
       hasUnavailable ||= unavailable;
-      const work = monthData?.items?.some(item => item?.date === date && !item.isBirthday);
+      const tasks = (monthData?.items || []).filter(item => item?.date === date && !item.isBirthday);
+      const myWork = !!(state.full && state.viewer && monthData?.full) && tasks.some(isMine);
       const leave = state.full && monthData?.leaves?.some(row => row?.date === date);
+      hasMyWork ||= myWork;
       let label = dayLabel(date);
       if (!allowed) label += ' อยู่นอกช่วงที่เปิดให้ดู';
       else if (pending) label += ' กำลังโหลดข้อมูล';
       else if (unavailable) label += ' โหลดข้อมูลไม่สำเร็จ';
-      else if (!work && !leave) label += state.full ? ' ไม่มีงานหรือวันลา' : ' ไม่มีรายการ';
-      if (work) label += ' มีงาน';
+      else if (!tasks.length && !leave) label += state.full ? ' ไม่มีงานหรือวันลา' : ' ไม่มีรายการ';
+      if (myWork) label += ' มีงานของฉัน';
+      else if (tasks.length) label += ' มีงาน';
       if (leave) label += ' มีวันลา';
       return '<button type="button" class="schedule-week-day" id="week-day-' + date + '" data-select-date="' + date +
         '" aria-label="' + escapeHtml(label) + '" aria-pressed="' + (date === state.selectedDate) + '"' +
         (date === state.today ? ' aria-current="date"' : '') + (allowed ? '' : ' disabled') + '>' +
         '<span aria-hidden="true">' + THAI_DAYS_SHORT[index] + '</span><strong aria-hidden="true">' + Number(date.slice(-2)) + '</strong>' +
         '<span class="schedule-markers" aria-hidden="true">' +
-          (work ? '<i class="schedule-marker"></i>' : '') + (leave ? '<i class="schedule-marker schedule-marker-leave"></i>' : '') +
+          (myWork ? myWorkMarker : (tasks.length ? '<i class="schedule-marker"></i>' : '')) +
+          (leave ? '<i class="schedule-marker schedule-marker-leave"></i>' : '') +
           (pending ? '<i class="schedule-marker schedule-marker-pending"></i>' : '') +
           (unavailable ? '<i class="schedule-marker schedule-marker-unavailable"></i>' : '') +
         '</span></button>';
@@ -824,6 +830,7 @@
     const scrollLeft = week.querySelector('.schedule-week-days')?.scrollLeft || 0;
     week.innerHTML = '<div class="schedule-week-days">' + cells + '</div>' +
       '<div class="schedule-legend"><span><i class="schedule-marker" aria-hidden="true"></i>งาน</span>' +
+      (hasMyWork ? '<span>' + myWorkMarker + 'งานของฉัน</span>' : '') +
       (state.full ? '<span><i class="schedule-marker schedule-marker-leave" aria-hidden="true"></i>วันลา</span>' : '') +
       (hasPending ? '<span><i class="schedule-marker schedule-marker-pending" aria-hidden="true"></i>กำลังโหลดข้อมูล</span>' : '') +
       (hasUnavailable ? '<span><i class="schedule-marker schedule-marker-unavailable" aria-hidden="true"></i>โหลดข้อมูลไม่สำเร็จ</span>' : '') +
