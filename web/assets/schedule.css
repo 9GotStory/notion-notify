@@ -22,6 +22,7 @@
   --schedule-muted: #3b444d;
   --schedule-outline: #9abbb8;
   --schedule-amber: #8b4208;
+  --schedule-work: #275b31;
   --schedule-paper: #fbfcfc;
   background: var(--schedule-paper);
   color: var(--schedule-ink);
@@ -177,15 +178,19 @@
   justify-content: center;
   gap: .375rem;
 }
-.schedule-marker {
+.schedule-marker, .schedule-marker-mine {
   width: .625rem;
   height: .625rem;
   flex: none;
-  border-radius: 50%;
-  background: #275b31;
 }
+.schedule-marker {
+  border-radius: 50%;
+  background: var(--schedule-work);
+}
+.schedule-marker-mine { color: var(--schedule-work); }
 .schedule-marker-leave { border-radius: 0; transform: rotate(45deg) scale(.82); background: #934b09; }
 [aria-pressed="true"] .schedule-marker { background: white; }
+[aria-pressed="true"] .schedule-marker-mine { color: white; }
 [aria-pressed="true"] .schedule-marker-leave { background: #ffd48a; }
 .schedule-legend {
   display: flex;
@@ -198,7 +203,7 @@
 .schedule-legend span { display: inline-flex; align-items: center; gap: .375rem; }
 .schedule-legend span:first-child { gap: .4375rem; color: var(--schedule-pine); font-weight: 500; }
 .schedule-legend span:last-child:not(:first-child) { gap: .5rem; color: var(--schedule-muted); }
-.schedule-legend .schedule-marker { width: .71875rem; height: .71875rem; }
+.schedule-legend :is(.schedule-marker, .schedule-marker-mine) { width: .71875rem; height: .71875rem; }
 .schedule-marker.schedule-marker-pending {
   border: 1.5px solid currentColor;
   background: transparent;
