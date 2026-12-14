@@ -7,6 +7,7 @@ async page => {
   const day = label => week.getByRole('button', { name: label });
   const heading = name => agenda.getByRole('heading', { name, exact: true });
   const token = 'synthetic-schedule-navigation-session';
+  const viewer = 'พิม ทดสอบ';
   const api = origin + '/fixture/schedule';
   const badge = page.locator('#modeBadgeText');
   const picker = page.locator('#monthPicker');
@@ -85,12 +86,21 @@ async page => {
       '2026-10': [{ date: '2026-10-01', time: '08:30', title: 'งานเดือนตุลาคม' }],
       '2026-11': [{ date: '2026-11-01', time: '08:30', title: 'งานเดือนพฤศจิกายน' }],
     };
+    const staffItems = {
+      '2026-08': [{ ...items['2026-08'][0], assignees: 'นิด ทดสอบ, ' + viewer }],
+      '2026-09': [
+        { ...items['2026-09'][0], assignees: 'ทุกคน' },
+        { date: '2026-09-02', title: 'งานของเจ้าหน้าที่คนอื่น', assignees: 'นิด ทดสอบ' },
+        { date: '2026-09-03', title: 'วันเกิดทดสอบ', assignees: viewer, isBirthday: true },
+      ],
+    };
     const leaves = full && month === '2026-08'
-      ? [{ date: '2026-08-30', name: 'พิม ทดสอบ', type: 'ลาพักผ่อน' }]
-      : [];
+      ? [{ date: '2026-08-30', name: viewer, type: 'ลาพักผ่อน' }]
+      : full && month === '2026-09' ? [{ date: '2026-09-04', name: viewer, type: 'ลากิจ' }] : [];
     await route.fulfill({ json: { ok: true, month, full,
       viewMonths: full ? { back: -2, fwd: 2 } : { back: -1, fwd: 1 },
-      items: heldItems || items[month] || [], leaves,
+      items: heldItems || (full && staffItems[month]) || items[month] || [], leaves,
+      ...(full ? { viewer } : {}),
       ...(authCode ? { authCode } : {}) } });
   });
 
@@ -194,9 +204,45 @@ async page => {
   await day(/วันอาทิตย์.*30 ส.ค.*มีงาน/).waitFor();
 
   staffConfigured = true;
+  const staffAugust = holdAugust(true);
   await page.goto(entry);
   await badge.getByText('เจ้าหน้าที่', { exact: true }).waitFor();
-  await day(/วันอาทิตย์.*30 ส.ค.*มีงาน.*มีวันลา/).waitFor();
+  const assignedDay = day(/วันอาทิตย์.*30 ส.ค.*มีงานของฉัน.*มีวันลา/);
+  try {
+    await staffAugust.requested;
+    await day(/วันอาทิตย์.*30 ส.ค.*กำลังโหลด/).waitFor();
+    await day(/วันอังคาร.*1 ก.ย.*มีงานของฉัน/).waitFor();
+  } finally {
+    staffAugust.release();
+  }
+  await assignedDay.waitFor();
+  await day(/วันพุธ.*2 ก.ย.*มีงาน$/).waitFor();
+  await day(/วันพฤหัสบดี.*3 ก.ย.*ไม่มีงานหรือวันลา/).waitFor();
+  await day(/วันศุกร์.*4 ก.ย.*มีวันลา$/).waitFor();
+  const myWorkLegend = week.getByText('งานของฉัน', { exact: true });
+  await myWorkLegend.waitFor();
+  if (await day(/มีงานของฉัน/).count() !== 2) {
+    throw new Error('Only dates with an assigned Scheduled Task must show the My Work indicator');
+  }
+  await assignedDay.press('Enter');
+  await heading('งานวันอาทิตย์').waitFor();
+  if (!await assignedDay.evaluate(button => button === document.activeElement)) {
+    throw new Error('The My Work indicator must preserve keyboard focus when selecting its Schedule Day');
+  }
+  await page.evaluate(() => {
+    window.syntheticStaffToken = '';
+    window.dispatchEvent(new Event('focus'));
+  });
+  await badge.getByText('มุมมองทั่วไป', { exact: true }).waitFor();
+  await day(/วันอาทิตย์.*30 ส.ค.*มีงาน$/).waitFor();
+  await myWorkLegend.waitFor({ state: 'detached' });
+  if (await day(/มีงานของฉัน/).count()) {
+    throw new Error('Staff access loss must remove existing My Work indicators');
+  }
+
+  await page.goto(entry);
+  await badge.getByText('เจ้าหน้าที่', { exact: true }).waitFor();
+  await heading(publicTask).waitFor();
   await chooseMonth(now, 'กรกฎาคม 2569');
   await heading('งานเดือนกรกฎาคม').waitFor();
   if (!requests.some(request => request.month === '2026-07' && request.accessToken === token)) {
@@ -281,12 +327,13 @@ async page => {
   await badge.getByText('มุมมองทั่วไป', { exact: true }).waitFor();
   await heading(publicTask).waitFor();
   await day(/วันอาทิตย์.*30 ส.ค.*มีงาน/).waitFor();
-  if (await day(/มีวันลา/).count() || await week.getByText('วันลา', { exact: true }).count()) {
+  if (await day(/มีวันลา|มีงานของฉัน/).count() ||
+      await week.getByText('วันลา', { exact: true }).count() || await myWorkLegend.count()) {
     throw new Error('A late Staff View read must not add staff indicators to Public View');
   }
   if (!await page.evaluate(() => document.documentElement.scrollWidth === innerWidth)) {
     throw new Error('The Schedule Viewer must fit the mobile viewport');
   }
 
-  return 'PASS Schedule Week navigation, adjacent data states, role bounds and late responses';
+  return 'PASS Schedule Week navigation, My Work indicators, role bounds and late responses';
 }
