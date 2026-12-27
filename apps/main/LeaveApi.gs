@@ -516,14 +516,13 @@ function apiSubmitNew_(body, profile, settings, leaveDbId, requestId) {
   const leavePage = parseLeavePage_(page);
   appendAuditEvent_(requestId, staff.lineUserId, 'leave.submit', leavePage.pageId, '', leavePage.status);
 
-  const card = buildLeaveApprovalBubble_(leavePage);
   let approverLabel = chain.targets.map(s => staffDisplayName_(s)).join(', ');
   let notificationPending = false;
   if (chain.viaPool) {
     // ผู้อนุมัติของกลุ่มยังไม่ลงทะเบียน — การ์ดเข้ากลุ่มหลัก ให้ผู้อนุมัติที่ลงทะเบียนแล้วรายอื่นกดแทน
     approverLabel += ' (เข้ากลุ่มหลัก — ผู้อนุมัติของกลุ่มยังไม่ลงทะเบียน)';
     try {
-      sendLineMessage_(settings.line_group_id, buildLeaveGroupApprovalBubble_(leavePage));
+      sendLineMessage_(settings.line_group_id, leaveGroupApprovalMessage_(leavePage));
     } catch (err) {
       notificationPending = true;
       recordLeaveNotificationFailure_(leavePage.pageId);
@@ -537,7 +536,8 @@ function apiSubmitNew_(body, profile, settings, leaveDbId, requestId) {
       logResult_(new Date(), 'leave', 'ใบลา ' + leavePage.fullName + ' ขึ้น หัวหน้า สสอ. ทันที (ผู้อนุมัติของกลุ่มยังไม่ลงทะเบียน)');
     }
     try {
-      pushApproverCardWithFallback_(chain.targets.map(s => s.lineUserId), card, leavePage);
+      pushApproverCardWithFallback_(chain.targets.map(s => s.lineUserId),
+        leaveApprovalMessage_(leavePage), leavePage);
     } catch (err) {
       notificationPending = true;
       recordLeaveNotificationFailure_(leavePage.pageId);
@@ -979,7 +979,7 @@ function apiUpdateLeave_(body) {
       }
     } else if (viaPool) {
       try {
-        sendLineMessage_(settings.line_group_id, buildLeaveGroupApprovalBubble_(updatedPage));
+        sendLineMessage_(settings.line_group_id, leaveGroupApprovalMessage_(updatedPage));
       } catch (err) {
         notificationPending = true;
         logResult_(new Date(), 'error', 'ส่งการ์ดขออนุมัติ (แก้ไข) เข้ากลุ่มไม่สำเร็จ: ' + err);
@@ -987,7 +987,7 @@ function apiUpdateLeave_(body) {
     } else {
       try {
         pushApproverCardWithFallback_(chainTargets.map(s => s.lineUserId),
-          buildLeaveApprovalBubble_(updatedPage), updatedPage);
+          leaveApprovalMessage_(updatedPage), updatedPage);
       } catch (err) {
         notificationPending = true;
         logResult_(new Date(), 'error', 'ส่งการ์ดขออนุมัติ (แก้ไข) ไม่สำเร็จ: ' + err);

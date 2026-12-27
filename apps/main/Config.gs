@@ -63,6 +63,7 @@ function onOpen() {
     .addItem('เติมสิทธิ์วันลาตามระเบียบ', 'seedLeaveQuotaDefaults')
     .addItem('เปิด/ปิดระบบลา', 'toggleLeaveSystem')
     .addItem('เปิด/ปิดการอนุมัติใบลา', 'toggleLeaveApproval')
+    .addItem('ส่งการ์ดอนุมัติใหม่ให้ใบที่ค้าง', 'resendPendingLeaveCards')
     .addToUi();
 }
 
@@ -629,6 +630,44 @@ function toggleLeaveApproval() {
   } catch (err) {
     console.log(summary); // รันจาก editor ไม่มี UI
   }
+}
+
+// ส่งการ์ดใหม่ให้ใบที่รออนุมัติทั้งหมด — ใช้หลังอัปเดตระบบหรือเปลี่ยนกุญแจเซ็นปุ่มที่ทำให้การ์ดเดิมกดไม่ได้
+function resendPendingLeaveCards() {
+  const ui = SpreadsheetApp.getUi();
+  const settings = getSettings_();
+  const dbId = String(settings.leave_database_id || '').trim();
+  if (!dbId || dbId === 'your_leave_database_id') {
+    ui.alert('ยังไม่มี leave_database_id ในชีต Settings');
+    return;
+  }
+  const count = queryPendingLeaves_(dbId).length;
+  if (!count) {
+    ui.alert('ไม่มีใบลาที่รออนุมัติ');
+    return;
+  }
+  const answer = ui.alert('ส่งการ์ดอนุมัติใหม่',
+    'จะส่งการ์ดใหม่ถึงผู้อนุมัติของใบที่ค้าง ' + count + ' ใบ (นับโควตาข้อความ LINE) ต้องการส่งหรือไม่?',
+    ui.ButtonSet.YES_NO);
+  if (answer !== ui.Button.YES) return;
+
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(10000)) {
+    ui.alert('ระบบกำลังประมวลผลใบลาอื่นอยู่ กรุณาลองอีกครั้ง');
+    return;
+  }
+  let result;
+  try {
+    result = resendPendingLeaveCards_(settings);
+  } finally {
+    lock.releaseLock();
+  }
+  ui.alert('ส่งการ์ดอนุมัติใหม่',
+    'ส่งสำเร็จ ' + result.sent + ' ใบ\nส่งไม่สำเร็จ ' + result.failed + ' ใบ (ดูชีต Logs)' +
+    (result.needsReassign.length
+      ? '\n\nต้องเปลี่ยนผู้อนุมัติก่อน เพราะผู้อนุมัติเดิมไม่อยู่ในสถานะใช้งาน:\n- ' + result.needsReassign.join('\n- ')
+      : ''),
+    ui.ButtonSet.OK);
 }
 
 // เขียนทับค่าของ key ที่มีอยู่ (ต่างจาก upsertSettingRow_ ที่ไม่แตะของเดิม) — ไม่มีแถวก็เพิ่มใหม่

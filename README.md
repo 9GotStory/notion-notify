@@ -27,6 +27,7 @@ notion-notify/
 | ที่เก็บ | ค่า |
 |---|---|
 | Script Properties โปรเจกต์หลัก | `LINE_CHANNEL_ACCESS_TOKEN`, `NOTION_TOKEN`, `LOGIN_CHANNEL_ID`, `ADMIN_TOKEN`, `ALLOW_UNSIGNED_LINE_WEBHOOK=TRUE` (จำเป็นเมื่อใช้ปุ่มอนุมัติใน LINE) |
+| Script Properties ที่ระบบสร้างเอง (โปรเจกต์หลัก) | `LEAVE_POSTBACK_SECRET` กุญแจเซ็นปุ่มอนุมัติใบลา |
 | Script Properties โปรเจกต์ webapp | `ADMIN_TOKEN`, `SPREADSHEET_ID`, `NOTION_TOKEN_READONLY` |
 | GitHub Environment `liff` | `LIFF_ID`, `SCHEDULE_LIFF_ID`, `API_URL`, `ADMIN_API_URL` |
 

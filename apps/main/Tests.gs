@@ -1220,6 +1220,19 @@ function testBuildLeaveApprovalBubble_() {
   assertEqual_(rejectData.a, 'reject');
   assertTrue_(buttons[0].action.data.length <= 300); // ลิมิต postback data ของ LINE
 
+  // ปุ่มต้องมีลายเซ็นที่ผูกกับคำสั่ง ใบลา และรอบมอบหมาย — แก้ค่าใดค่าหนึ่งต้องไม่ผ่าน
+  assertTrue_(isAuthenticLeavePostback_(approveData));
+  assertTrue_(isAuthenticLeavePostback_(rejectData));
+  [{ a: 'reject' }, { p: 'other-page-id' }, { n: 'other-assignment' }, { s: '' }].forEach(change =>
+    assertFalse_(isAuthenticLeavePostback_(Object.assign({}, approveData, change))));
+  assertFalse_(isAuthenticLeavePostback_({ t: 'leave', a: 'approve', p: 'test-page-id' }));
+
+  // การ์ดที่ส่งจริงต้องห่อเป็น flex message
+  const message = leaveApprovalMessage_(createTestLeave_());
+  assertEqual_(message.type, 'flex');
+  assertEqual_(message.contents.type, 'bubble');
+  assertContains_(message.altText, 'นายสมศักดิ์ ใจดี');
+
   // ฟิลด์ข้อมูลครบ: กลุ่มงาน/ประเภท/วันที่/วันทำการ/เหตุผล
   const bodyTexts = JSON.stringify(bubble.body);
   assertContains_(bodyTexts, 'กลุ่มงานคลังสินค้า');

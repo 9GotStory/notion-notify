@@ -31,7 +31,7 @@ function formatDate(date, timeZone, format) {
   return format.replace(/yyyy|yy|MM|dd|HH|mm|ss/g, token => replacements[token]);
 }
 
-const scriptProperties = new Map();
+const scriptProperties = new Map([['LEAVE_POSTBACK_SECRET', 'unit-test-only-postback-secret']]);
 const context = vm.createContext({
   console,
   Intl,

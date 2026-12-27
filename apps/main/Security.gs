@@ -1,4 +1,4 @@
-/** เครื่องมือความปลอดภัยร่วม: เทียบค่าลับ, กันเหตุการณ์ซ้ำ (SecurityEvents) และบันทึก AuditLog */
+/** เครื่องมือความปลอดภัยร่วม: เทียบค่าลับ, เซ็นปุ่มอนุมัติ, กันเหตุการณ์ซ้ำ (SecurityEvents) และบันทึก AuditLog */
 
 const SECURITY_EVENTS_SHEET = 'SecurityEvents';
 const AUDIT_LOG_SHEET = 'AuditLog';
@@ -22,6 +22,55 @@ function secureEqual_(left, right) {
   let diff = 0;
   for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
   return diff === 0;
+}
+
+// ---------- ลายเซ็นปุ่มอนุมัติใบลา ----------
+
+const LEAVE_POSTBACK_SECRET_PROPERTY = 'LEAVE_POSTBACK_SECRET';
+
+/** อ่านกุญแจเซ็นปุ่มอนุมัติ — สร้างให้เองครั้งแรกที่ออกการ์ด (ลบ property ทิ้ง = ยกเลิกการ์ดทุกใบที่ค้างอยู่) */
+function leavePostbackSecret_() {
+  const props = PropertiesService.getScriptProperties();
+  const existing = props.getProperty(LEAVE_POSTBACK_SECRET_PROPERTY);
+  if (existing) return existing;
+  // ใช้ document lock เพราะผู้เรียกส่วนใหญ่ถือ script lock อยู่แล้ว
+  const lock = LockService.getDocumentLock();
+  if (!lock.tryLock(10000)) throw new Error('ระบบกำลังเตรียมกุญแจปุ่มอนุมัติ กรุณาลองอีกครั้ง');
+  try {
+    const created = props.getProperty(LEAVE_POSTBACK_SECRET_PROPERTY);
+    if (created) return created;
+    const secret = Utilities.getUuid() + Utilities.getUuid();
+    props.setProperty(LEAVE_POSTBACK_SECRET_PROPERTY, secret);
+    return secret;
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function leavePostbackSignature_(action, pageId, assignmentRef, secret) {
+  const value = JSON.stringify(['leave-postback-v1', action, pageId, assignmentRef]);
+  return Utilities.base64EncodeWebSafe(Utilities.computeHmacSha256Signature(value, secret)).replace(/=+$/, '');
+}
+
+/** ตัวระบุ "รอบมอบหมายผู้อนุมัติ" ของใบ — ใบรุ่นเก่าที่ไม่มี assignmentId ใช้ digest ของรายชื่อผู้อนุมัติแทน */
+function leaveAssignmentRef_(approverInfo) {
+  if (approverInfo && approverInfo.assignmentId) return String(approverInfo.assignmentId);
+  const userIds = approverInfo && Array.isArray(approverInfo.userIds) ? approverInfo.userIds.join(',') : '';
+  return Utilities.base64EncodeWebSafe(
+    Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, userIds)).replace(/=+$/, '');
+}
+
+function signedLeavePostbackData_(action, leavePage) {
+  const ref = leaveAssignmentRef_(leavePage.currentApprover);
+  return JSON.stringify({ t: 'leave', a: action, p: leavePage.pageId, n: ref,
+    s: leavePostbackSignature_(action, leavePage.pageId, ref, leavePostbackSecret_()) });
+}
+
+/** ตรวจว่าข้อมูลปุ่มมาจากการ์ดที่ระบบนี้ออกจริง โดยไม่อ่าน Notion/ชีต — ไม่มีกุญแจหรือไม่มีลายเซ็น = ไม่ผ่าน */
+function isAuthenticLeavePostback_(data) {
+  const secret = PropertiesService.getScriptProperties().getProperty(LEAVE_POSTBACK_SECRET_PROPERTY);
+  if (!secret || !data || ![data.a, data.p, data.n, data.s].every(v => typeof v === 'string' && v)) return false;
+  return secureEqual_(data.s, leavePostbackSignature_(data.a, data.p, data.n, secret));
 }
 
 function claimSecurityEventOnce_(type, id, ttlMs) {

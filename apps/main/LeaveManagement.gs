@@ -147,11 +147,7 @@ function reassignLeaveApprover_(body, actorLabel, actorId) {
       text: 'ℹ️ ' + actorLabel + ' เปลี่ยนผู้อนุมัติใบนี้แล้ว ปุ่มบนการ์ดเดิมใช้ไม่ได้\n' + leaveSummaryText_(leave) +
         '\nเหตุผล: ' + reason,
     }));
-    const notified = pushPrivateMessage_(target.lineUserId, {
-      type: 'flex',
-      altText: 'คำขออนุมัติการลา: ' + updated.fullName,
-      contents: buildLeaveApprovalBubble_(updated),
-    });
+    const notified = pushPrivateMessage_(target.lineUserId, leaveApprovalMessage_(updated));
     pushPrivateMessage_(leave.submitterUserId, {
       type: 'text',
       text: 'ℹ️ เปลี่ยนผู้อนุมัติใบลาของคุณเป็น ' + staffDisplayName_(target) + ' แล้ว\n' +

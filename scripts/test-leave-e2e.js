@@ -3,6 +3,7 @@
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
+const crypto = require('crypto');
 
 // A fixed Bangkok business date keeps boundary and cancellation assertions deterministic.
 const FIXED_NOW = '2026-08-29T12:00:00+07:00';
@@ -37,6 +38,8 @@ const state = {
   nextPage: 1,
   pages: new Map(),
   messages: [],
+  replies: [],
+  pageReads: 0,
   audits: [],
   logs: [],
   expectedErrors: [],
@@ -95,6 +98,13 @@ const context = vm.createContext({
   Utilities: {
     formatDate,
     getUuid: () => 'assignment-' + String(state.nextPage) + '-' + String(state.audits.length),
+    DigestAlgorithm: { SHA_256: 'SHA_256' },
+    computeDigest: (algorithm, value) => crypto.createHash('sha256').update(String(value), 'utf8').digest(),
+    computeHmacSha256Signature: (value, key) =>
+      crypto.createHmac('sha256', String(key)).update(String(value), 'utf8').digest(),
+    // Apps Script keeps the "=" padding, unlike Node's base64url.
+    base64EncodeWebSafe: value =>
+      Buffer.from(value).toString('base64').replace(/\+/g, '-').replace(/\//g, '_'),
   },
   PropertiesService: {
     getScriptProperties() {
@@ -107,6 +117,7 @@ const context = vm.createContext({
   },
   LockService: {
     getScriptLock() { return { tryLock: () => true, releaseLock() {} }; },
+    getDocumentLock() { return { tryLock: () => true, releaseLock() {} }; },
   },
   SpreadsheetApp: {
     getActive() {
@@ -166,6 +177,10 @@ vm.runInContext(`
   };
   logResult_ = function(when, kind, message) { __e2e.logs.push({ kind: kind, message: String(message) }); };
   sendLineMessage_ = function(target, message) { __e2e.messages.push({ target: target, message: message }); };
+  replyLineMessage_ = function(replyToken, message) {
+    __e2e.replies.push({ replyToken: replyToken, message: message });
+    return true;
+  };
   sendLineMulticast_ = function(targets, message) {
     targets.forEach(function(target) { __e2e.messages.push({ target: target, message: message }); });
   };
@@ -192,6 +207,7 @@ vm.runInContext(`
     return JSON.parse(JSON.stringify(page));
   };
   getLeavePage_ = function(pageId) {
+    __e2e.pageReads++;
     var page = __e2e.pages.get(String(pageId));
     if (!page) throw new Error('ไม่พบใบลา');
     return JSON.parse(JSON.stringify(page));
@@ -272,8 +288,26 @@ function parsed(pageId) {
   context.__pageId = pageId;
   return call('parseLeavePage_(getLeavePage_(__pageId))');
 }
+/** Button data from the cards the system really sent, newest first; a card addressed to userId wins. */
+function cardData(userId, pageId, action) {
+  const found = [];
+  state.messages.forEach(item => {
+    if (item.message.type !== 'flex') return;
+    const buttons = ((item.message.contents.footer || {}).contents || []).filter(part => part.action);
+    buttons.forEach(button => {
+      const data = JSON.parse(button.action.data);
+      if (data.p === pageId && data.a === action) found.unshift({ target: item.target, data: button.action.data });
+    });
+  });
+  const card = found.find(item => item.target === userId) || found[0];
+  if (!card) throw new Error('no approval card was delivered for ' + pageId);
+  return card.data;
+}
 function postback(userId, pageId, action, eventId) {
-  context.__event = { source: { userId }, postback: { data: JSON.stringify({ t: 'leave', a: action, p: pageId }) } };
+  return postbackRaw(userId, cardData(userId, pageId, action), eventId);
+}
+function postbackRaw(userId, data, eventId) {
+  context.__event = { source: { userId }, replyToken: 'reply-' + eventId, postback: { data } };
   context.__eventId = eventId;
   return call('handleLeavePostback_(__event, __eventId)');
 }
@@ -679,6 +713,97 @@ test('pending reminder notifies current approver at 24h and chief at 48h only on
   assert(state.messages.length === firstRun, 'reminders were sent twice for the same assignment');
   assert(/approval-reminder:aged-assignment:24h/.test(leave.audit) &&
     /approval-reminder:aged-assignment:48h/.test(leave.audit), 'reminder audit markers were missing');
+});
+
+test('every outgoing LINE message uses a message type that LINE accepts', () => {
+  const invalid = state.messages.filter(item => !['flex', 'text'].includes(item.message.type));
+  assert(invalid.length === 0, invalid.length + ' card(s) were sent without a flex message wrapper');
+  assert(state.messages.filter(item => item.message.type === 'flex').every(item => item.message.altText),
+    'flex message without altText');
+});
+
+test('unsigned, altered, or borrowed button data is refused before any read, write, or push', () => {
+  const target = submit('token-owner', 80, { start: '2026-10-05', end: '2026-10-05' });
+  const other = submit('token-owner', 81, { start: '2026-10-06', end: '2026-10-06' });
+  assert(target.ok && other.ok, 'setup leave was not created');
+  const genuine = JSON.parse(cardData('U-first', target.pageId, 'approve'));
+  const otherCard = JSON.parse(cardData('U-first', other.pageId, 'approve'));
+  const variants = {
+    'legacy card': { t: 'leave', a: 'approve', p: target.pageId },
+    'blank signature': Object.assign({}, genuine, { s: '' }),
+    'wrong signature': Object.assign({}, genuine, { s: 'A'.repeat(genuine.s.length) }),
+    'swapped action': Object.assign({}, genuine, { a: 'reject' }),
+    'other leave': Object.assign({}, otherCard, { p: target.pageId }),
+    'other assignment': Object.assign({}, genuine, { n: 'assignment-forged' }),
+  };
+  Object.keys(variants).forEach(name => {
+    const before = { page: JSON.stringify(state.pages.get(target.pageId)), messages: state.messages.length,
+      audits: state.audits.length, logs: state.logs.length, reads: state.pageReads, replies: state.replies.length };
+    postbackRaw('U-first', JSON.stringify(variants[name]), 'evt-forged');
+    assert(JSON.stringify(state.pages.get(target.pageId)) === before.page, name + ' changed the leave');
+    assert(state.messages.length === before.messages, name + ' triggered a push message');
+    assert(state.audits.length === before.audits && state.logs.length === before.logs, name + ' wrote a sheet row');
+    assert(state.pageReads === before.reads, name + ' reached Notion');
+    assert(state.replies.length === before.replies + 1 && /ใช้ไม่ได้แล้ว/.test(state.replies[before.replies].message.text),
+      name + ' did not tell the tapper that the card is unusable');
+  });
+  ['not-json', 'null', '{"t":"other"}'].forEach(data => postbackRaw('U-first', data, 'evt-noise'));
+  assert(state.pageReads > 0 && parsed(target.pageId).status === 'รอผู้อนุมัติ', 'noise changed the leave');
+  postback('U-first', target.pageId, 'approve', 'evt-genuine');
+  assert(parsed(target.pageId).status === 'รอหัวหน้า สสอ.อนุมัติ', 'genuine card stopped working');
+});
+
+test('a card issued before the leave was edited cannot approve the edited leave', () => {
+  const created = submit('token-owner', 82, { start: '2026-10-07', end: '2026-10-07' });
+  const oldCard = cardData('U-first', created.pageId, 'approve');
+  const edited = api({ apiAction: 'update', accessToken: 'token-owner', pageId: created.pageId,
+    requestId: requestId(83), leaveType: 'ลากิจ', reason: 'เลื่อนวัน',
+    start: '2026-10-08', end: '2026-10-08', period: 'เต็มวัน' });
+  assert(created.ok && edited.ok, 'setup edit failed');
+  postbackRaw('U-first', oldCard, 'evt-stale');
+  assert(parsed(created.pageId).status === 'รอผู้อนุมัติ', 'stale card approved the edited leave');
+  assert(/การ์ดล่าสุด/.test(state.messages[state.messages.length - 1].message.text || ''), 'stale card was not explained');
+  postback('U-first', created.pageId, 'approve', 'evt-fresh');
+  assert(parsed(created.pageId).status === 'รอหัวหน้า สสอ.อนุมัติ', 'latest card did not work');
+});
+
+test('an approver who is no longer active and approved cannot decide a leave', () => {
+  const approver = state.roster.find(item => item.lineUserId === 'U-first');
+  const created = submit('token-owner', 84, { start: '2026-10-09', end: '2026-10-09' });
+  const cases = [{ employmentStatus: 'INACTIVE' }, { bindingStatus: 'REVOKED' }, { lineUserId: 'U-first-new' }];
+  cases.forEach(change => ['approve', 'reject'].forEach(action => {
+    const original = Object.assign({}, approver);
+    const logs = state.logs.length;
+    Object.assign(approver, change);
+    postback('U-first', created.pageId, action, 'evt-inactive');
+    Object.assign(approver, original);
+    const label = JSON.stringify(change) + ' ' + action;
+    assert(parsed(created.pageId).status === 'รอผู้อนุมัติ', label + ' changed the status');
+    assert(state.logs.length === logs + 1 && /เปลี่ยนผู้อนุมัติ/.test(state.logs[logs].message), label + ' was not logged');
+  }));
+  postback('U-first', created.pageId, 'reject', 'evt-active-again');
+  assert(parsed(created.pageId).status === 'ไม่อนุมัติ', 'active approver was blocked');
+});
+
+test('pending leaves from before signing can be re-sent with a working card', () => {
+  const created = submit('token-other', 85, { start: '2026-10-12', end: '2026-10-12' });
+  const orphan = submit('token-other', 86, { start: '2026-10-14', end: '2026-10-14' });
+  const property = pageId => state.pages.get(pageId).properties['ผู้อนุมัติปัจจุบัน'].rich_text[0];
+  const rewrite = (pageId, change) => {
+    const info = JSON.parse(property(pageId).plain_text);
+    change(info);
+    property(pageId).plain_text = JSON.stringify(info);
+  };
+  rewrite(created.pageId, info => { delete info.assignmentId; delete info.assignedAt; });
+  rewrite(orphan.pageId, info => { info.userIds = ['U-left-office']; });
+  const pending = call('queryPendingLeaves_()').length;
+  const before = state.messages.length;
+  const result = call('resendPendingLeaveCards_(getSettings_())');
+  assert(result.sent === pending - 1 && result.failed === 0, 'unexpected resend result ' + JSON.stringify(result));
+  assert(result.needsReassign.length === 1 && /2569/.test(result.needsReassign[0]), 'orphaned leave was not reported');
+  assert(state.messages.length === before + pending - 1, 'resend sent an unexpected number of messages');
+  postback('U-first', created.pageId, 'approve', 'evt-resent');
+  assert(parsed(created.pageId).status === 'รอหัวหน้า สสอ.อนุมัติ', 're-sent card did not work');
 });
 
 console.log('Synthetic leave E2E: ' + passed + ' passed, ' + failed + ' failed');

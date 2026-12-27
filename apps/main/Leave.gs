@@ -490,7 +490,7 @@ function resolveApprovalChain_(config, settings, roster, submitter) {
 
 /**
  * ตรวจสิทธิ์ผู้กดปุ่มอนุมัติตาม "ผู้อนุมัติปัจจุบัน" ที่เก็บในหน้า Notion
- * (JSON {stage, userIds, names} — เขียนตอนส่งการ์ด/เปลี่ยนขั้น ผู้ปลอมต้องรู userId ของผู้อนุมัติจริงจึงผ่านได้)
+ * (JSON {stage, userIds, names} — เขียนตอนส่งการ์ด/เปลี่ยนขั้น) ใช้คู่กับลายเซ็นปุ่มและสถานะในทำเนียบ ไม่ใช่ด่านเดียว
  * คืน true เมื่อ userId ของผู้กดอยู่ในรายการ
  */
 function canApproveLeave_(approverInfo, tapperUserId) {
