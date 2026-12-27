@@ -444,13 +444,10 @@ function collectSystemHealth_() {
   if (!props.getProperty('LOGIN_CHANNEL_ID')) {
     findings.push(['warn', 'ยังไม่ตั้ง LOGIN_CHANNEL_ID — ระบบปฏิเสธการเข้าสู่ระบบ LIFF จนกว่าจะตั้งค่าให้ตรงกับ LINE Login channel']);
   }
-  if (allowLegacyDirectRequests_()) {
-    findings.push(['info', 'Direct mode สำหรับ browser เปิดอยู่ตามความเสี่ยงที่เจ้าของระบบยอมรับ']);
-  }
   if (allowUnsignedLineWebhook_()) {
-    findings.push(['warn', 'ALLOW_UNSIGNED_LINE_WEBHOOK=TRUE — LINE webhook ตรงตรวจลายเซ็นไม่ได้ ควรใช้ gateway แล้วลบค่านี้']);
-  } else if (!props.getProperty('GATEWAY_SHARED_SECRET')) {
-    findings.push(['warn', 'LINE webhook ต้องผ่าน gateway แต่ยังไม่ตั้ง GATEWAY_SHARED_SECRET ใน Script Properties']);
+    findings.push(['warn', 'ALLOW_UNSIGNED_LINE_WEBHOOK=TRUE — LINE webhook ตรวจลายเซ็นไม่ได้ ใช้ตามความเสี่ยงที่เจ้าของระบบยอมรับ']);
+  } else {
+    findings.push(['warn', 'LINE webhook ถูกปิดอยู่ — ปุ่มอนุมัติใน LINE และการจับคู่กลุ่มใช้ไม่ได้จนกว่าจะตั้ง ALLOW_UNSIGNED_LINE_WEBHOOK=TRUE']);
   }
 
   // ชีต Approvers

@@ -85,7 +85,7 @@ function checkDirectModeContracts() {
     {
       file: '.github/workflows/deploy-liff-form.yml',
       required: ['API_URL:', 'ADMIN_API_URL:', '__API_URL__', '__ADMIN_API_URL__', '__ADMIN_LIFF_ID__'],
-      forbidden: ['GATEWAY_URL'],
+      forbidden: [],
     },
   ];
   contracts.forEach(contract => {
@@ -832,7 +832,7 @@ walk(path.join(root, 'apps'))
   .filter(file => file.endsWith('.gs'))
   .forEach(file => check(fs.readFileSync(file, 'utf8'), path.relative(root, file)));
 
-['gateway', 'scripts', 'web'].flatMap(dir => walk(path.join(root, dir)))
+['scripts', 'web'].flatMap(dir => walk(path.join(root, dir)))
   .filter(file => file.endsWith('.js'))
   .forEach(file => check(fs.readFileSync(file, 'utf8'), path.relative(root, file)));
 

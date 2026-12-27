@@ -11,7 +11,7 @@
 | หัวหน้า สสอ. | รับทราบใบค้างเกิน 48 ชั่วโมง และเปลี่ยนผู้อนุมัติให้เฉพาะใบเมื่อจำเป็น | แท็บ **อนุมัติ** ใน LIFF |
 | ผู้ดูแล | ดูสุขภาพระบบ จัดบุคลากร ผู้อนุมัติ วันหยุด สิทธิ์ และรายงาน | หน้า Admin และ Google Sheet |
 | HR/เจ้าของนโยบาย | รับรองประเภทบุคลากร เกณฑ์สิทธิ์ และข้อยกเว้น | หน้า Admin, เอกสารอ้างอิง และบันทึกการอนุมัติ |
-| ผู้ดูแลเทคนิค | deploy, จัดการ secret/gateway, monitoring, backup และ incident | GitHub, Apps Script, cloud runtime, LINE และ Notion |
+| ผู้ดูแลเทคนิค | deploy, จัดการ secret, monitoring, backup และ incident | GitHub, Apps Script, cloud runtime, LINE และ Notion |
 
 หนึ่งคนอาจมีมากกว่าหนึ่งบทบาท แต่ไม่ควรให้ผู้ดูแลเทคนิคตัดสินสิทธิ์แทน HR หรือให้ HR จัดการ secret โดยไม่จำเป็น
 
@@ -144,7 +144,7 @@
 - เวลาส่งครั้งถัดไปต้องสอดคล้องกับ `notify_time`
 - จำนวนบุคลากร ผู้อนุมัติ โควตา และวันหยุดไม่ลดลงผิดปกติ
 - ไม่มีคำเตือนว่า HR ยังไม่ตรวจนโยบายหรือวันที่ตรวจเกินหนึ่งปี
-- หาก health unavailable ให้หยุดการเปลี่ยนแปลงที่ไม่เร่งด่วนและตรวจ gateway/Apps Script ก่อน
+- หาก health unavailable ให้หยุดการเปลี่ยนแปลงที่ไม่เร่งด่วนและตรวจ Apps Script ก่อน
 
 ### 5.3 หน้า “บุคลากร”
 
@@ -231,7 +231,7 @@
 
 ### 6.3 ทุกสัปดาห์
 
-- ตรวจ Apps Script Executions, gateway logs และ Logs sheet หา error ซ้ำ
+- ตรวจ Apps Script Executions และ Logs sheet หา error ซ้ำ
 - ตรวจหน้า **ระบบ > เก็บประวัติ Logs** ว่ายังคงเป็นค่าที่องค์กรอนุมัติ (ค่าเริ่มต้น 90 วัน) ระบบลบเฉพาะ `Logs` อัตโนมัติวันละครั้ง; `AuditLog` และ `SecurityEvents` ไม่อยู่ในนโยบายลบนี้
 - ตรวจ `SecurityEvents` และ `AuditLog` เฉพาะผู้มีหน้าที่ โดยไม่ส่งออกทั้งชีตโดยไม่จำเป็น
 - ตรวจ notification retry/dead-letter และแก้สาเหตุก่อน retry ด้วยมือ
@@ -255,9 +255,9 @@
 
 | อาการ | ผู้ใช้ควรทำ | ผู้ดูแลควรตรวจ |
 |---|---|---|
-| โหลดหน้า LINE ไม่สำเร็จ | เปลี่ยนเครือข่าย ปิดแล้วเปิด LIFF ใหม่ | GitHub Pages, LIFF ID, SDK, `API_URL` และ `ALLOW_LEGACY_DIRECT` |
+| โหลดหน้า LINE ไม่สำเร็จ | เปลี่ยนเครือข่าย ปิดแล้วเปิด LIFF ใหม่ | GitHub Pages, LIFF ID, SDK และ `API_URL` |
 | เซสชันหมดอายุ | รอระบบ login ใหม่หรือปิดหน้าแล้วเปิดใหม่ | LINE Login channel/LIFF configuration |
-| ระบบตอบ `GATEWAY_REQUIRED` | หยุดส่งซ้ำและแจ้งผู้ดูแล | Apps Script ทั้งสองโปรเจกต์ต้องตั้ง `ALLOW_LEGACY_DIRECT=TRUE` |
+| กดปุ่มอนุมัติใน LINE แล้วไม่มีผล | แจ้งผู้ดูแล | Apps Script หลักต้องตั้ง `ALLOW_UNSIGNED_LINE_WEBHOOK=TRUE` |
 | ส่งใบแล้วไม่แน่ใจว่าสำเร็จ | ตรวจแท็บ **ของฉัน** ก่อนส่งใหม่ | Request ID และใบซ้ำใน Notion |
 | ไม่พบผู้อนุมัติ | ติดต่อผู้ดูแล | ชื่อ Staff, กลุ่มงาน และสายอนุมัติต้องตรงกัน |
 | จำนวนวันไม่ตรง | ตรวจวันเริ่ม/สิ้นสุดและประเภทลา | Holidays และหน่วยวันทำการ/วันปฏิทิน |
@@ -283,14 +283,13 @@
 2. อ่าน [SETUP.md](SETUP.md) ก่อนเปลี่ยน schema ของ Sheet/Notion หรือชื่อ property ภาษาไทย
 3. รักษา backward compatibility ของชื่อประเภทลาและข้อมูลเดิมระหว่าง migration
 4. อย่ารวมการตัดสินสิทธิ์ทางกฎหมายไว้ใน logic อัตโนมัติโดยไม่มี version/effective date และการรับรองจาก HR
-5. ระบบเลือก direct mode: browser ใช้ GET ไป Apps Script `/exec`; ห้ามบันทึก URL ที่มี token ลง screenshot, issue หรือ log และต้องคง `ALLOW_LEGACY_DIRECT=TRUE` อย่างชัดเจน
+5. ระบบเลือก direct mode: browser ใช้ POST ไป Apps Script `/exec`; ห้ามบันทึก token หรือ URL ที่มี token ลง screenshot, issue หรือ log
 6. เพิ่ม deterministic test สำหรับ validation, authorization, idempotency และ failure path ทุกครั้งที่เปลี่ยน boundary สำคัญ
 7. รันคำสั่งต่อไปนี้ก่อนส่งมอบ:
 
 ```bash
 node scripts/check-syntax.js
 node scripts/test-apps-script.js
-cd gateway && npm test
 ```
 
 8. อัปเดตคู่มือนี้, [SETUP.md](SETUP.md) และ runbook เมื่อพฤติกรรมของผู้ใช้หรือผู้ดูแลเปลี่ยน

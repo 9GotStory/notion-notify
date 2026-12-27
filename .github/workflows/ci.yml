@@ -19,8 +19,5 @@ jobs:
           package-manager-cache: false
       - name: Run Apps Script regression tests
         run: node scripts/test-apps-script.js
-      - name: Run security gateway tests
-        working-directory: gateway
-        run: npm test
       - name: Check JavaScript syntax
         run: node scripts/check-syntax.js

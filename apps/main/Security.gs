@@ -1,4 +1,4 @@
-/** รองรับ direct mode ที่เปิดอย่างชัดเจน และตรวจ signed gateway envelope เมื่อใช้งาน gateway */
+/** เครื่องมือความปลอดภัยร่วม: เทียบค่าลับ, กันเหตุการณ์ซ้ำ (SecurityEvents) และบันทึก AuditLog */
 
 const SECURITY_EVENTS_SHEET = 'SecurityEvents';
 const AUDIT_LOG_SHEET = 'AuditLog';
@@ -45,46 +45,6 @@ function claimSecurityEventOnce_(type, id, ttlMs) {
   } finally {
     lock.releaseLock();
   }
-}
-
-function gatewaySharedSecret_() {
-  return String(PropertiesService.getScriptProperties().getProperty('GATEWAY_SHARED_SECRET') || '').trim();
-}
-
-function allowLegacyDirectRequests_() {
-  return String(PropertiesService.getScriptProperties().getProperty('ALLOW_LEGACY_DIRECT') || '').toUpperCase() === 'TRUE';
-}
-
-function gatewayRequired_() {
-  // ปฏิเสธ direct request โดยปริยาย ต้องเปิดด้วย ALLOW_LEGACY_DIRECT=TRUE อย่างชัดเจน
-  return !allowLegacyDirectRequests_();
-}
-
-function unwrapGatewayEnvelope_(input) {
-  const body = input || {};
-  const secret = gatewaySharedSecret_();
-  if (!body.gatewayEnvelope) {
-    if (gatewayRequired_()) throw new Error('คำขอนี้ต้องผ่าน security gateway');
-    return body; // direct mode ที่เจ้าของระบบยอมรับความเสี่ยงแล้ว
-  }
-  if (!secret) throw new Error('ยังไม่ได้ตั้งค่า GATEWAY_SHARED_SECRET');
-  const timestamp = String(body.timestamp || '');
-  const nonce = String(body.nonce || '');
-  const payload = body.payload;
-  if (!/^\d{13}$/.test(timestamp) || !/^[0-9a-f-]{36}$/i.test(nonce) ||
-      !payload || typeof payload !== 'object' || Array.isArray(payload)) {
-    throw new Error('รูปแบบ gateway envelope ไม่ถูกต้อง');
-  }
-  if (Math.abs(Date.now() - Number(timestamp)) > 5 * 60 * 1000) throw new Error('คำขอหมดอายุแล้ว');
-  const canonical = timestamp + '\n' + nonce + '\n' + JSON.stringify(payload);
-  const expected = Utilities.base64Encode(Utilities.computeHmacSha256Signature(
-    canonical, secret, Utilities.Charset.UTF_8));
-  if (!secureEqual_(expected, body.signature)) throw new Error('ลายเซ็น gateway ไม่ถูกต้อง');
-  // timestamp ใช้ได้ 5 นาที เก็บ nonce 10 นาทีจึงครอบคลุม replay window และไม่ปล่อยชีตโตตามคำขอทั้งวัน
-  if (!claimSecurityEventOnce_('gateway-nonce', nonce, 10 * 60 * 1000)) {
-    throw new Error('คำขอนี้ถูกประมวลผลไปแล้ว');
-  }
-  return payload;
 }
 
 function appendAuditEvent_(requestId, actorId, action, entityId, beforeState, afterState) {

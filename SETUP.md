@@ -31,10 +31,8 @@
 | `LINE_CHANNEL_ACCESS_TOKEN` | Channel access token จาก LINE Developers Console |
 | `NOTION_TOKEN` | Internal Integration Secret จาก Notion (ดูวิธีสร้างในข้อ 4) |
 | `ADMIN_TOKEN` | ค่าสุ่มอย่างน้อย 32 ตัวอักษร — ต้องเป็นค่าเดียวกับโปรเจกต์ webapp เพื่อให้ Admin เปลี่ยนผู้อนุมัติ/ปรับผลลาใช้จริงผ่าน backend หลัก |
-| `ALLOW_LEGACY_DIRECT` | `TRUE` — เปิด direct mode ตามความเสี่ยงที่เจ้าของระบบยอมรับ |
 | `LOGIN_CHANNEL_ID` | Channel ID ของ LINE Login — จำเป็นและ fail-closed หากไม่มี |
-| `GATEWAY_SHARED_SECRET` | secret ร่วมกับ gateway สำหรับ LINE webhook (ทางเลือกแนะนำ) |
-| `ALLOW_UNSIGNED_LINE_WEBHOOK` | `TRUE` เฉพาะข้อยกเว้น direct LINE webhook ชั่วคราว; ไม่ต้องตั้งเมื่อใช้ gateway |
+| `ALLOW_UNSIGNED_LINE_WEBHOOK` | `TRUE` — จำเป็นเพื่อให้ปุ่มอนุมัติใน LINE และการจับคู่กลุ่มทำงาน; Apps Script ตรวจลายเซ็นของ LINE ไม่ได้ จึงต้องบันทึกการยอมรับความเสี่ยง ถ้าไม่ตั้ง ระบบปฏิเสธ LINE webhook ทั้งหมด |
 
 (ยังไม่มี LINE channel? สร้างที่ [LINE Developers Console](https://developers.line.biz/console/) > สร้าง Provider > สร้าง Messaging API channel)
 
@@ -60,7 +58,7 @@
 
 ## 6. ตั้งค่า LINE ให้เรียก Apps Script โดยตรง
 
-1. ยืนยันว่า Script Property `ALLOW_LEGACY_DIRECT=TRUE` สำหรับหน้าเว็บ และเลือก transport ของ LINE webhook: แนะนำ gateway ที่ตรวจลายเซ็น; หากยอมรับความเสี่ยง direct webhook ชั่วคราวต้องตั้ง `ALLOW_UNSIGNED_LINE_WEBHOOK=TRUE` แยกต่างหาก
+1. ตั้ง Script Property `ALLOW_UNSIGNED_LINE_WEBHOOK=TRUE` เพื่อรับ LINE webhook (Apps Script ตรวจลายเซ็นของ LINE ไม่ได้ จึงต้องบันทึกการยอมรับความเสี่ยง)
 2. เปิด channel ที่สร้างไว้ > แท็บ **Messaging API**
 3. วาง Web app URL `/exec` จากข้อ 5 ลงช่อง **Webhook URL** > กด **Verify**
 4. เปิด **Use webhook** และ **Allow bot to join group chats**
@@ -102,7 +100,7 @@
 
 ขั้นตอนที่ต้องทำผ่านหน้าเว็บ (ครั้งเดียว):
 
-1. **ตั้ง Script Properties**: เปิดโปรเจกต์ Apps Script นี้ > **Project Settings > Script Properties > Add script property** แล้วเพิ่ม `ADMIN_TOKEN` เป็นข้อความสุ่มอย่างน้อย 32 ตัวอักษร (เช่นสร้างด้วย `openssl rand -hex 16`) โดยใช้ค่าเดียวกับโปรเจกต์หลัก, `SPREADSHEET_ID` เป็นรหัสจาก URL ของชีตหลักส่วนระหว่าง `/d/` กับ `/edit` และ `ALLOW_LEGACY_DIRECT=TRUE`; เก็บ token ไว้แจกเฉพาะผู้ดูแล
+1. **ตั้ง Script Properties**: เปิดโปรเจกต์ Apps Script นี้ > **Project Settings > Script Properties > Add script property** แล้วเพิ่ม `ADMIN_TOKEN` เป็นข้อความสุ่มอย่างน้อย 32 ตัวอักษร (เช่นสร้างด้วย `openssl rand -hex 16`) โดยใช้ค่าเดียวกับโปรเจกต์หลัก และ `SPREADSHEET_ID` เป็นรหัสจาก URL ของชีตหลักส่วนระหว่าง `/d/` กับ `/edit`; เก็บ token ไว้แจกเฉพาะผู้ดูแล
 2. **ตรวจการตั้งค่า deployment**: **Deploy > Manage deployments > ดินสอ** ต้องเป็น **Execute as: Me** และ **Who has access: Anyone**
 3. **ตั้งค่า URL ใน GitHub**: Settings > Environments > **liff** > เพิ่ม `ADMIN_API_URL` = URL `/exec` ของ deployment นี้
 4. **ตั้งค่า Notion อ่านอย่างเดียว** (สำหรับหน้า "รายงาน"): สร้าง integration ที่ [notion.so/my-integrations](https://www.notion.so/my-integrations) ติ๊กเฉพาะ **Read content** แล้วใส่ token ใน Script Properties ชื่อ `NOTION_TOKEN_READONLY` + แชร์ database "ใบลา" ให้ integration ผ่าน **"..." > Connections**
@@ -198,8 +196,7 @@
 1. Project Settings > Script Properties > เพิ่ม `LOGIN_CHANNEL_ID` = Channel ID จากข้อ 11.3 (ใช้ตรวจว่า access token ที่ส่งมาออกจาก LIFF ของเราจริง กัน token จากแอปอื่น)
 2. อัปเดตโค้ดทั้งหมดจาก `apps/main/` ใน repository นี้ (ง่ายสุด: `scripts/push-main.sh` — ไฟล์ระบบลาคือ Leave/LeaveCalc/LeaveApi/LeaveApproval/LeaveReports)
 3. **Deploy > Manage deployments > แก้ไข deployment เดิม (ไอคอนดินสอ) > Version: New version > Deploy** — URL เดิมไม่เปลี่ยน
-4. ยืนยันว่า `ALLOW_LEGACY_DIRECT=TRUE` เพื่อให้ LIFF และตารางงานเรียก deployment โดยตรง; ค่านี้ไม่เปิด LINE webhook ที่ตรวจลายเซ็นไม่ได้
-5. สำหรับ LINE webhook ใช้ gateway และตั้ง `GATEWAY_SHARED_SECRET` เป็นค่าแนะนำ หากจำเป็นต้องใช้ URL Apps Script ตรงชั่วคราว ให้ตั้ง `ALLOW_UNSIGNED_LINE_WEBHOOK=TRUE` โดยบันทึกผู้อนุมัติความเสี่ยงและวันยกเลิกค่า
+4. ยืนยันว่า `ALLOW_UNSIGNED_LINE_WEBHOOK=TRUE` เพื่อให้ปุ่มอนุมัติใน LINE ทำงาน และบันทึกผู้อนุมัติความเสี่ยง
 
 ### 11.5 โฮสต์หน้าฟอร์มบน GitHub Pages (ค่าตั้งค่าอยู่ใน GitHub Environment)
 
@@ -336,7 +333,7 @@ npm run build:css  # สร้าง styles.css สำหรับเปิด�
 
 - **ความแม่นยำของเวลา**: ระบบสร้าง one-time trigger ตาม `notify_time` แล้วนัดวันถัดไปใหม่หลังทำงานเสร็จ Apps Script อาจเริ่มช้ากว่าเวลาที่นัดเล็กน้อยตามภาระของระบบ แต่จะไม่ส่งย้อนหลังทันทีเพียงเพราะติดตั้ง trigger หลังเวลาที่กำหนด
 - **เมื่อเปลี่ยนเวลา**: ไม่ว่าจะแก้ผ่านหน้าผู้ดูแลหรือชีตโดยตรง ต้องกดเมนู **ติดตั้ง/อัปเดตเวลาส่งอัตโนมัติ** เพื่อยกเลิกนัดเดิมและสร้างนัดใหม่
-- **Direct mode**: LIFF/ตารางงานเปิดได้ด้วย `ALLOW_LEGACY_DIRECT=TRUE` ตามความเสี่ยงที่ยอมรับ แต่ LINE webhook ถูกปฏิเสธโดยค่าเริ่มต้นเพราะ Apps Script อ่าน `X-Line-Signature` ไม่ได้ ให้ใช้ gateway; `ALLOW_UNSIGNED_LINE_WEBHOOK=TRUE` เป็นข้อยกเว้นชั่วคราวที่ต้องบันทึกผู้อนุมัติความเสี่ยงและเฝ้าระวัง
+- **Direct mode**: LIFF ตารางงาน และหน้า Admin เรียก Apps Script `/exec` โดยตรง ส่วน LINE webhook ถูกปฏิเสธโดยค่าเริ่มต้นเพราะ Apps Script อ่าน `X-Line-Signature` ไม่ได้ ต้องตั้ง `ALLOW_UNSIGNED_LINE_WEBHOOK=TRUE` พร้อมบันทึกผู้อนุมัติความเสี่ยงและเฝ้าระวัง
 - **ระบบลางาน — ความเป็นส่วนตัว**: การ์ดขออนุมัติและผลการอนุมัติเป็นแชทส่วนตัวระหว่าง OA กับรายบุคคล สรุปเช้าแสดงเฉพาะใบลาที่**อนุมัติแล้ว** (ใบที่ยังรอพิจารณาไม่เปิดเผย) ยกเว้นกรณี fallback ที่ไม่มีผู้อนุมัติรายคน การ์ดจะเข้ากลุ่มหลัก
 - **ระบบลางาน — คนนอก**: เปิดลิงก์ได้แต่ยื่นลาไม่ได้หากไม่มีข้อมูลทำเนียบ 7 ช่องหลักและรหัสบุคลากรที่ตรงกัน หรือยังไม่ได้รับอนุมัติการผูก LINE ระบบกัน LINE เดียวผูกหลายคนและบุคลากรหนึ่งคนมีคำขอซ้อน; ค่า `INACTIVE` ที่ผู้ดูแลระบุไว้จะหยุดการผูกและการใช้งาน
 - **ระบบลางาน — หัวหน้า สสอ. ลาเอง**: ยังยื่นนอกระบบและระบบจะปฏิเสธตามเดิม แต่เมื่อหัวหน้าไม่สะดวกอนุมัติใบของบุคลากร Admin หรือหัวหน้าเลือกผู้อนุมัติสำรองจากบุคลากรที่ลงทะเบียนแล้วให้เฉพาะใบนั้นได้ โดยไม่แก้สายอนุมัติถาวร

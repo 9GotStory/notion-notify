@@ -759,27 +759,6 @@ if (fiscalReportHelpers.beforeBoundary !== 2026 || fiscalReportHelpers.atBoundar
   console.log('PASS testWebappFiscalReportHelpers');
 }
 
-scriptProperties.set('ALLOW_LEGACY_DIRECT', 'TRUE');
-const directRequest = vm.runInContext("unwrapGatewayEnvelope_({ apiAction: 'session' })", context);
-if (!directRequest || directRequest.apiAction !== 'session') {
-  console.error('FAIL testDirectModeBoundary: explicit direct mode did not pass through the request');
-  process.exitCode = 1;
-} else {
-  scriptProperties.delete('ALLOW_LEGACY_DIRECT');
-  let rejected = false;
-  try {
-    vm.runInContext("unwrapGatewayEnvelope_({ apiAction: 'session' })", context);
-  } catch (err) {
-    rejected = /security gateway/.test(String(err && err.message));
-  }
-  if (!rejected) {
-    console.error('FAIL testDirectModeBoundary: direct request was not rejected when the switch was absent');
-    process.exitCode = 1;
-  } else {
-    console.log('PASS testDirectModeBoundary');
-  }
-}
-
 if (vm.runInContext('allowUnsignedLineWebhook_()', context)) {
   console.error('FAIL testUnsignedLineWebhookBoundary: unsigned webhook was enabled by default');
   process.exitCode = 1;

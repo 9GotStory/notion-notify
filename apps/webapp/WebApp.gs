@@ -3,8 +3,7 @@
  *
  * โมเดล: deployment นี้เป็น API ล้วน deploy แบบ "Execute as: Me + Anyone (anonymous)"
  * ทุกคำขอต้องมี token ตรงกับ Script Property ADMIN_TOKEN (fail-closed — ยังไม่ตั้ง = ปฏิเสธทุกคำขอ)
- * direct mode เรียก deployment นี้ด้วย GET; ต้องตั้ง ALLOW_LEGACY_DIRECT=TRUE อย่างชัดเจน
- * โค้ดยังรองรับ signed envelope ผ่าน gateway หากย้ายสถาปัตยกรรมในอนาคต
+ * หน้าเว็บเรียก deployment นี้โดยตรงด้วย POST (body เป็น JSON)
  * เปิด URL นี้ด้วย browser เอง (ไม่มี apiAction) =  meta-refresh ไปหน้า admin บน GitHub Pages
  *
  * ทำไมต้องเป็นโปรเจกต์แยกจากโปรเจกต์หลัก: doGet/doPost เป็น entry point ระดับโปรเจกต์ การแยกไว้ทำให้
@@ -21,9 +20,6 @@ const REPORT_DATA_SOURCE_CACHE_ = {};
 function doGet(e) {
   const params = (e && e.parameter) || {};
   if (params.apiAction) {
-    if (adminGatewayRequired_()) {
-      return jsonOutput_({ ok: false, code: 'GATEWAY_REQUIRED', error: 'คำขอนี้ต้องส่งผ่าน security gateway ด้วย POST' });
-    }
     const result = handleAdminApiRequest_(params);
     // JSONP สำรองกรณี CORS โดนบล็อก — รูปแบบเดียวกับ Webhook.gs ของโปรเจกต์หลัก
     if (params.callback && /^[A-Za-z0-9_.]{1,64}$/.test(params.callback)) {
@@ -48,7 +44,7 @@ function doGet(e) {
 
 function doPost(e) {
   try {
-    const params = unwrapAdminGatewayEnvelope_(JSON.parse(e.postData.contents));
+    const params = JSON.parse(e.postData.contents) || {};
     return jsonOutput_(handleAdminApiRequest_(params));
   } catch (err) {
     console.error(err);
@@ -60,16 +56,6 @@ function jsonOutput_(obj) {
   return ContentService
     .createTextOutput(JSON.stringify(obj))
     .setMimeType(ContentService.MimeType.JSON);
-}
-
-function adminGatewaySecret_() {
-  return String(PropertiesService.getScriptProperties().getProperty('GATEWAY_SHARED_SECRET') || '').trim();
-}
-
-function adminGatewayRequired_() {
-  const allowLegacy = String(PropertiesService.getScriptProperties().getProperty('ALLOW_LEGACY_DIRECT') || '')
-    .toUpperCase() === 'TRUE';
-  return !allowLegacy;
 }
 
 function adminSpreadsheetId_() {
@@ -87,60 +73,6 @@ function adminSecureEqual_(left, right) {
   let diff = 0;
   for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
   return diff === 0;
-}
-
-function claimAdminGatewayNonce_(nonce) {
-  const sheetName = 'SecurityEvents';
-  const lock = LockService.getScriptLock();
-  if (!lock.tryLock(10000)) throw new Error('ระบบกำลังตรวจคำขออื่นอยู่');
-  try {
-    const ss = SpreadsheetApp.openById(adminSpreadsheetId_());
-    let sheet = ss.getSheetByName(sheetName);
-    if (!sheet) {
-      sheet = ss.insertSheet(sheetName);
-      sheet.getRange(1, 1, 2, 4).setValues([
-        ['บันทึกความปลอดภัย', '', '', ''],
-        ['เวลา', 'ประเภท', 'รหัส', 'หมดอายุ'],
-      ]);
-      sheet.hideSheet();
-    }
-    const now = Date.now();
-    const lastRow = sheet.getLastRow();
-    const rows = lastRow >= 3 ? sheet.getRange(3, 1, lastRow - 2, 4).getValues() : [];
-    for (let i = rows.length - 1; i >= 0; i--) {
-      const expiresAt = rows[i][3] instanceof Date ? rows[i][3].getTime() : Number(rows[i][3]);
-      if (expiresAt && expiresAt < now) sheet.deleteRow(3 + i);
-      else if (String(rows[i][1]) === 'admin-gateway-nonce' && String(rows[i][2]) === nonce) return false;
-    }
-    sheet.appendRow([new Date(now), 'admin-gateway-nonce', nonce, new Date(now + 10 * 60 * 1000)]);
-    return true;
-  } finally {
-    lock.releaseLock();
-  }
-}
-
-function unwrapAdminGatewayEnvelope_(body) {
-  // ไม่มี envelope = คำขอตรงจากหน้าเว็บ (POST body JSON) — ยอมได้เฉพาะ legacy mode
-  // ที่เจ้าของระบบเปิด ALLOW_LEGACY_DIRECT ไว้ แบบเดียวกับ unwrapGatewayEnvelope_ ของโปรเจกต์หลัก
-  // เมื่อตัด flag ตอน cutover เกตเวย์ ทางตรง (ทั้ง GET ของ doGet และ POST ของ doPost) จะถูกปฏิเสธพร้อมกัน
-  if (!body || !body.gatewayEnvelope) {
-    if (adminGatewayRequired_()) throw new Error('คำขอนี้ต้องผ่าน security gateway');
-    return body || {};
-  }
-  const secret = adminGatewaySecret_();
-  if (!secret) throw new Error('ยังไม่ได้ตั้งค่า GATEWAY_SHARED_SECRET');
-  const timestamp = String(body.timestamp || '');
-  const nonce = String(body.nonce || '');
-  const payload = body.payload;
-  if (!/^\d{13}$/.test(timestamp) || !/^[0-9a-f-]{36}$/i.test(nonce) ||
-      !payload || typeof payload !== 'object' || Array.isArray(payload)) throw new Error('รูปแบบคำขอไม่ถูกต้อง');
-  if (Math.abs(Date.now() - Number(timestamp)) > 5 * 60 * 1000) throw new Error('คำขอหมดอายุแล้ว');
-  const canonical = timestamp + '\n' + nonce + '\n' + JSON.stringify(payload);
-  const expected = Utilities.base64Encode(Utilities.computeHmacSha256Signature(
-    canonical, secret, Utilities.Charset.UTF_8));
-  if (!adminSecureEqual_(expected, body.signature)) throw new Error('ลายเซ็น gateway ไม่ถูกต้อง');
-  if (!claimAdminGatewayNonce_(nonce)) throw new Error('คำขอนี้ถูกประมวลผลไปแล้ว');
-  return payload;
 }
 
 // ---------- ล็อกอินผู้ดูแลด้วย LINE (ทางเลือกที่ยืดหยุ่นกว่าการแจกรหัส ADMIN_TOKEN) ----------

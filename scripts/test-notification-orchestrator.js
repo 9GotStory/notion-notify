@@ -151,7 +151,6 @@ function createNotificationHarness(options) {
     NOTION_TOKEN: 'secret_notion_test',
     LINE_CHANNEL_ACCESS_TOKEN: 'secret_line_test',
     LOGIN_CHANNEL_ID: '2000000001',
-    GATEWAY_SHARED_SECRET: 'secret_gateway_test',
   }, opts.props || {})));
 
   let triggerSeq = 1;
@@ -769,23 +768,6 @@ runScenario('orchestratorLogsInvalidDynamicConfigOncePerDayWithoutSpam', () => {
   assert(logsOf(state).length === 1, 'subsequent tick must not spam additional skip logs');
 });
 
-function signedGatewayPostEvent(payload, nowMs, secret, nonce) {
-  const timestamp = String(nowMs);
-  const canonical = timestamp + '\n' + nonce + '\n' + JSON.stringify(payload);
-  const signature = crypto.createHmac('sha256', secret).update(canonical, 'utf8').digest('base64');
-  return {
-    postData: {
-      contents: JSON.stringify({
-        gatewayEnvelope: true,
-        timestamp,
-        nonce,
-        signature,
-        payload,
-      }),
-    },
-  };
-}
-
 runScenario('triggerSyncMigratesLegacyTriggersToSingle15MinuteTriggerAndCleansUpWhenDisabled', () => {
   const { context, state } = createNotificationHarness({
     now: '2026-08-06T07:00:00+07:00',
@@ -862,40 +844,30 @@ runScenario('installTriggerAndSystemHealthReflect15MinutePollingAndDynamicConfig
     'collectSystemHealth_ must warn about invalid dynamic timing config, got ' + JSON.stringify(invalidFindings));
 });
 
-runScenario('internalRescheduleEndpointMigratesTriggerAndPreservesResponseContract', () => {
-  const { context, state } = createNotificationHarness({
-    now: '2026-08-06T07:00:00+07:00',
-    triggers: [
-      { uniqueId: 'legacy-1', handler: 'checkAndSendNotification', kind: 'at' },
-    ],
-  });
+runScenario('doPostAcceptsDirectApiAndRejectsLineWebhookUntilExplicitlyEnabled', () => {
+  const { context, state } = createNotificationHarness({ now: '2026-08-06T07:00:00+07:00' });
+  vm.runInContext(`
+    __handled = [];
+    handleApiRequest_ = body => { __handled.push('api:' + body.apiAction); return { ok: true }; };
+    handleLeavePostback_ = (event, id) => { __handled.push('postback:' + id); };
+  `, context);
+  const post = payload => {
+    context.__testEvent = { postData: { contents: JSON.stringify(payload) } };
+    return JSON.parse(vm.runInContext('doPost(__testEvent).getContent()', context));
+  };
+  const handled = () => vm.runInContext('__handled.join(",")', context);
+  const webhook = { events: [{ type: 'postback', webhookEventId: 'evt-1', source: {}, postback: { data: '{}' } }] };
 
-  const enabledEvent = signedGatewayPostEvent(
-    { internalAction: 'reschedule-notification' },
-    state.getNow().getTime(),
-    'secret_gateway_test',
-    '11111111-1111-1111-1111-111111111111'
-  );
-  context.__testEvent = enabledEvent;
-  const enabledRes = JSON.parse(vm.runInContext('doPost(__testEvent).getContent()', context));
-  assert(enabledRes.ok === true && typeof enabledRes.nextRun === 'string' && enabledRes.nextRun === '2026-08-06T01:00:00.000Z',
-    'enabled reschedule must preserve { ok: true, nextRun: ISO }, got ' + JSON.stringify(enabledRes));
-  const notifyTriggers = state.triggers.filter(t => t.handler === 'checkAndSendNotification');
-  assert(notifyTriggers.length === 1 && notifyTriggers[0].everyMinutes === 15,
-    'reschedule endpoint must migrate legacy trigger to 15-minute trigger');
+  assert(post({ apiAction: 'session' }).ok === true && handled() === 'api:session',
+    'direct API request must reach the router without extra properties');
 
-  vm.runInContext("setSettingValue_('enabled', 'FALSE')", context);
-  const disabledEvent = signedGatewayPostEvent(
-    { internalAction: 'reschedule-notification' },
-    state.getNow().getTime(),
-    'secret_gateway_test',
-    '22222222-2222-2222-2222-222222222222'
-  );
-  context.__testEvent = disabledEvent;
-  const disabledRes = JSON.parse(vm.runInContext('doPost(__testEvent).getContent()', context));
-  assert(disabledRes.ok === true && disabledRes.nextRun === null,
-    'disabled reschedule must preserve { ok: true, nextRun: null }, got ' + JSON.stringify(disabledRes));
-  assert(state.triggers.filter(t => t.handler === 'checkAndSendNotification').length === 0,
-    'disabled reschedule must remove all notification triggers');
+  assert(post(webhook).code === 'PROCESSING_FAILED' && handled() === 'api:session',
+    'LINE webhook must be rejected before processing when the switch is absent');
+  // แนบ apiAction มาด้วยก็ต้องไม่เลี่ยงด่านของ webhook
+  assert(post(Object.assign({ apiAction: 'session' }, webhook)).code === 'PROCESSING_FAILED' && handled() === 'api:session',
+    'mixed webhook/API body must not bypass the webhook switch');
+
+  state.props.set('ALLOW_UNSIGNED_LINE_WEBHOOK', 'TRUE');
+  assert(post(webhook).status === 'ok' && handled() === 'api:session,postback:evt-1',
+    'LINE webhook must be processed when explicitly enabled');
 });
-
