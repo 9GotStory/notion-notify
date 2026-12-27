@@ -45,7 +45,7 @@ const state = {
   cache: new Map(),
   logs: [],
   expectedErrors: [],
-  scriptProperties: { ADMIN_TOKEN: 'admin-secret' },
+  scriptProperties: { ADMIN_TOKEN: 'e2e-only-admin-token-0123456789abcdef' },
   settings: {
     leave_database_id: 'leave-db',
     line_group_id: 'group-main',
@@ -683,7 +683,7 @@ test('chief can reassign one pending leave to any registered staff and old card 
 
 test('admin leave actions require the shared token and can adjust actual usage with audit', () => {
   const listDenied = api({ apiAction: 'adminLeaveList', token: 'wrong' });
-  const list = api({ apiAction: 'adminLeaveList', token: 'admin-secret' });
+  const list = api({ apiAction: 'adminLeaveList', token: state.scriptProperties.ADMIN_TOKEN });
   const registeredCount = state.roster.filter(staff =>
     staff.lineUserId && staff.employmentStatus === 'ACTIVE' && staff.bindingStatus === 'APPROVED').length;
   assert(!listDenied.ok && listDenied.code === 'UNAUTHORIZED', 'admin list accepted a bad token');
@@ -692,7 +692,7 @@ test('admin leave actions require the shared token and can adjust actual usage w
   const result = submit('token-other', 65, { start: '2026-09-25', end: '2026-09-25' });
   postback('U-first', result.pageId, 'approve', 'adjust-first');
   postback('U-chief', result.pageId, 'approve', 'adjust-final');
-  const adjusted = api({ apiAction: 'adminAdjustLeave', token: 'admin-secret', pageId: result.pageId,
+  const adjusted = api({ apiAction: 'adminAdjustLeave', token: state.scriptProperties.ADMIN_TOKEN, pageId: result.pageId,
     requestId: requestId(66), resultStatus: 'อนุมัติ', leaveType: 'ลาป่วย',
     start: '2026-09-25', end: '2026-09-25', period: 'ครึ่งวันเช้า', reason: 'ป่วยจริง',
     substituteKey: 'สำรอง พร้อมงาน', adjustmentReason: 'ปรับตามเวลาที่ลาใช้จริง' });
@@ -855,6 +855,23 @@ test('admin leave changes name the LINE admin, and failed admin logins are recor
   assert(alerts().length === 1 && alerts()[0].target === 'U-backup', 'admin was not alerted');
   call('pendingLeaveReminderJob()');
   assert(alerts().length === 1, 'the same alert was sent twice');
+  state.settings.admin_staff = '';
+});
+
+test('a short shared admin token is refused without blocking LINE admins', () => {
+  const original = state.scriptProperties.ADMIN_TOKEN;
+  state.settings.admin_staff = 'สำรอง พร้อมงาน';
+  ['short-token', 'x'.repeat(31), ''].forEach(token => {
+    state.scriptProperties.ADMIN_TOKEN = token;
+    const shared = api({ apiAction: 'adminLeaveList', token });
+    assert(!shared.ok && shared.code === 'UNCONFIGURED' && /32/.test(shared.error), 'short token result: ' + JSON.stringify(shared));
+    assert(api({ apiAction: 'adminLeaveList', token: '', accessToken: 'token-backup' }).ok, 'LINE admin was blocked');
+    const expired = api({ apiAction: 'adminLeaveList', token: '', accessToken: 'expired-line-token' });
+    assert(expired.code === 'UNAUTHORIZED', 'an expired LINE session was reported as ' + expired.code);
+  });
+  state.scriptProperties.ADMIN_TOKEN = 'x'.repeat(32);
+  assert(api({ apiAction: 'adminLeaveList', token: 'x'.repeat(32) }).ok, 'a 32-character token was refused');
+  state.scriptProperties.ADMIN_TOKEN = original;
   state.settings.admin_staff = '';
 });
 

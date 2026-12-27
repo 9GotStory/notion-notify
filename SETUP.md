@@ -30,7 +30,7 @@
 |---|---|
 | `LINE_CHANNEL_ACCESS_TOKEN` | Channel access token จาก LINE Developers Console |
 | `NOTION_TOKEN` | Internal Integration Secret จาก Notion (ดูวิธีสร้างในข้อ 4) |
-| `ADMIN_TOKEN` | ค่าสุ่มอย่างน้อย 32 ตัวอักษร — ต้องเป็นค่าเดียวกับโปรเจกต์ webapp เพื่อให้ Admin เปลี่ยนผู้อนุมัติ/ปรับผลลาใช้จริงผ่าน backend หลัก |
+| `ADMIN_TOKEN` | ค่าสุ่มอย่างน้อย 32 ตัวอักษร (สั้นกว่านี้ใช้ไม่ได้ สร้างด้วย `openssl rand -hex 32`) — ต้องเป็นค่าเดียวกับโปรเจกต์ webapp เพื่อให้ Admin เปลี่ยนผู้อนุมัติ/ปรับผลลาใช้จริงผ่าน backend หลัก |
 | `LOGIN_CHANNEL_ID` | Channel ID ของ LINE Login — จำเป็นและ fail-closed หากไม่มี |
 | `ALLOW_UNSIGNED_LINE_WEBHOOK` | `TRUE` — จำเป็นเพื่อให้ปุ่มอนุมัติใน LINE และการจับคู่กลุ่มทำงาน; Apps Script ตรวจลายเซ็นของ LINE ไม่ได้ จึงต้องบันทึกการยอมรับความเสี่ยง ถ้าไม่ตั้ง ระบบปฏิเสธ LINE webhook ทั้งหมด |
 | `LEAVE_POSTBACK_SECRET` | **ไม่ต้องตั้งเอง** ระบบสุ่มและบันทึกให้ตอนออกการ์ดอนุมัติใบแรก ใช้เซ็นปุ่มอนุมัติ ห้ามเปิดเผยหรือคัดลอกออกไป |
@@ -95,13 +95,13 @@
 
 > โปรเจกต์ Apps Script แยกเป็น **JSON API** ส่วนหน้า UI อยู่ที่ `web/admin/` และ deploy ผ่าน GitHub Actions ห้ามบันทึก script ID, deployment URL หรือ Spreadsheet ID ของ production ลง repository
 
-โครงสร้าง: หน้า UI เป็น SPA บน GitHub Pages เรียก Apps Script webapp ด้วย GET โดยตรง ซึ่งตรวจ `ADMIN_TOKEN` แบบ fail-closed ผู้ดูแลพิมพ์ token ต่อหนึ่ง browser session และระบบเก็บไว้ใน `sessionStorage` เท่านั้น ปิดแท็บ/session แล้วต้องเข้าสู่ระบบใหม่
+โครงสร้าง: หน้า UI เป็น SPA บน GitHub Pages เรียก Apps Script webapp ด้วย POST โดยตรง ซึ่งตรวจ `ADMIN_TOKEN` แบบ fail-closed ผู้ดูแลพิมพ์ token ต่อหนึ่ง browser session และระบบเก็บไว้ใน `sessionStorage` เท่านั้น ปิดแท็บ/session แล้วต้องเข้าสู่ระบบใหม่
 
 **ทำไมต้องเป็นโปรเจกต์แยก**: doGet/doPost เป็น entry point ระดับโปรเจกต์ การแยกไว้ทำให้ webhook ของโปรเจกต์หลัก (ต้อง anonymous ให้ LINE ยิงเข้า) กับ API ตั้งค่า (มี token คุมทุกคำขอ) ตั้งระดับ deployment อิสระกันได้ โปรเจกต์ webapp ยังไม่เก็บ LINE token; คำสั่งจัดการใบลาจะถูกส่งไป backend หลักที่ตรวจ `ADMIN_TOKEN` ซ้ำ เขียน audit และส่ง LINE เฉพาะตาม workflow ที่กำหนด ดังนั้น token นี้ถือเป็นสิทธิ์สำคัญและต้องหมุนทันทีหากสงสัยว่ารั่ว
 
 ขั้นตอนที่ต้องทำผ่านหน้าเว็บ (ครั้งเดียว):
 
-1. **ตั้ง Script Properties**: เปิดโปรเจกต์ Apps Script นี้ > **Project Settings > Script Properties > Add script property** แล้วเพิ่ม `ADMIN_TOKEN` เป็นข้อความสุ่มอย่างน้อย 32 ตัวอักษร (เช่นสร้างด้วย `openssl rand -hex 16`) โดยใช้ค่าเดียวกับโปรเจกต์หลัก และ `SPREADSHEET_ID` เป็นรหัสจาก URL ของชีตหลักส่วนระหว่าง `/d/` กับ `/edit`; เก็บ token ไว้แจกเฉพาะผู้ดูแล
+1. **ตั้ง Script Properties**: เปิดโปรเจกต์ Apps Script นี้ > **Project Settings > Script Properties > Add script property** แล้วเพิ่ม `ADMIN_TOKEN` เป็นข้อความสุ่มอย่างน้อย 32 ตัวอักษร (สั้นกว่านี้ระบบจะปฏิเสธ เช่นสร้างด้วย `openssl rand -hex 32`) โดยใช้ค่าเดียวกับโปรเจกต์หลัก และ `SPREADSHEET_ID` เป็นรหัสจาก URL ของชีตหลักส่วนระหว่าง `/d/` กับ `/edit`; เก็บ token ไว้แจกเฉพาะผู้ดูแล
 2. **ตรวจการตั้งค่า deployment**: **Deploy > Manage deployments > ดินสอ** ต้องเป็น **Execute as: Me** และ **Who has access: Anyone**
 3. **ตั้งค่า URL ใน GitHub**: Settings > Environments > **liff** > เพิ่ม `ADMIN_API_URL` = URL `/exec` ของ deployment นี้
 4. **ตั้งค่า Notion อ่านอย่างเดียว** (สำหรับหน้า "รายงาน"): สร้าง integration ที่ [notion.so/my-integrations](https://www.notion.so/my-integrations) ติ๊กเฉพาะ **Read content** แล้วใส่ token ใน Script Properties ชื่อ `NOTION_TOKEN_READONLY` + แชร์ database "ใบลา" ให้ integration ผ่าน **"..." > Connections**

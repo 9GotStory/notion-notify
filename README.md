@@ -31,7 +31,7 @@ notion-notify/
 | Script Properties โปรเจกต์ webapp | `ADMIN_TOKEN`, `SPREADSHEET_ID`, `NOTION_TOKEN_READONLY` |
 | GitHub Environment `liff` | `LIFF_ID`, `SCHEDULE_LIFF_ID`, `API_URL`, `ADMIN_API_URL` |
 
-`ADMIN_TOKEN` ต้องเป็นค่าสุ่มอย่างน้อย 32 ตัวอักษร และต้องตั้งค่าเดียวกันในทั้งโปรเจกต์หลักและ webapp เพื่อให้หน้า Admin จัดการใบลาผ่าน backend หลักได้ ห้าม commit token, secret หรือ URL ที่มี credential ลง repository
+`ADMIN_TOKEN` ต้องเป็นค่าสุ่มอย่างน้อย 32 ตัวอักษร (ระบบปฏิเสธค่าที่สั้นกว่านี้) และต้องตั้งค่าเดียวกันในทั้งโปรเจกต์หลักและ webapp เพื่อให้หน้า Admin จัดการใบลาผ่าน backend หลักได้ ห้าม commit token, secret หรือ URL ที่มี credential ลง repository
 
 ## คำสั่งตรวจสอบในเครื่อง
 

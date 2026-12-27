@@ -442,6 +442,10 @@ function collectSystemHealth_() {
   if (!props.getProperty('NOTION_TOKEN')) {
     findings.push(['warn', 'ยังไม่ตั้ง NOTION_TOKEN ใน Script Properties — อ่าน/เขียน Notion ไม่ได้']);
   }
+  if (String(props.getProperty('ADMIN_TOKEN') || '').trim().length < ADMIN_TOKEN_MIN_LENGTH) {
+    findings.push(['warn', 'ADMIN_TOKEN ยังไม่ได้ตั้งหรือสั้นกว่า ' + ADMIN_TOKEN_MIN_LENGTH +
+      ' ตัวอักษร — จัดการใบลาด้วยรหัสกลางไม่ได้ (ผู้ดูแลที่ล็อกอินด้วย LINE ยังใช้ได้) ต้องตั้งค่าเดียวกันในโปรเจกต์ webapp ด้วย']);
+  }
   if (!props.getProperty('LOGIN_CHANNEL_ID')) {
     findings.push(['warn', 'ยังไม่ตั้ง LOGIN_CHANNEL_ID — ระบบปฏิเสธการเข้าสู่ระบบ LIFF จนกว่าจะตั้งค่าให้ตรงกับ LINE Login channel']);
   }

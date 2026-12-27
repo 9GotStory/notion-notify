@@ -2,7 +2,7 @@
  * JSON API ของหน้าตั้งค่าผู้ดูแล — UI อยู่บน GitHub Pages (web/admin/) เรียกผ่าน fetch
  *
  * โมเดล: deployment นี้เป็น API ล้วน deploy แบบ "Execute as: Me + Anyone (anonymous)"
- * ทุกคำขอต้องมี token ตรงกับ Script Property ADMIN_TOKEN (fail-closed — ยังไม่ตั้ง = ปฏิเสธทุกคำขอ)
+ * ทุกคำขอต้องมี token ตรงกับ Script Property ADMIN_TOKEN (fail-closed — ยังไม่ตั้งหรือสั้นกว่า 32 ตัวอักษร = ใช้รหัสกลางไม่ได้)
  * หน้าเว็บเรียก deployment นี้โดยตรงด้วย POST (body เป็น JSON)
  * เปิด URL นี้ด้วย browser เอง (ไม่มี apiAction) =  meta-refresh ไปหน้า admin บน GitHub Pages
  *
@@ -12,6 +12,9 @@
  */
 
 const ADMIN_PAGE_URL = 'https://9gotstory.github.io/notion-notify/web/admin/';
+// Apps Script ไม่เห็น IP ผู้เรียก จึงจำกัดการเดารายคนไม่ได้ และการล็อกรหัสกลางจะเปิดช่องให้คนนอกแกล้งล็อก
+// ใช้ความยาวรหัสกันการเดาแทน (ค่าเดียวกับ ADMIN_TOKEN_MIN_LENGTH ใน apps/main/Security.gs)
+const ADMIN_TOKEN_MIN_LENGTH = 32;
 const MAX_JSON_PARAM_LENGTH = 5000; // จำกัด JSON ซ้อนในคำขอ admin — payload จริง (settings/approvers) < 2KB
 const REPORT_DATA_SOURCE_CACHE_ = {};
 
@@ -77,7 +80,7 @@ function adminSecureEqual_(left, right) {
 
 // ---------- ล็อกอินผู้ดูแลด้วย LINE (ทางเลือกที่ยืดหยุ่นกว่าการแจกรหัส ADMIN_TOKEN) ----------
 // เพิ่ม/ถอดสิทธิ์ = แก้คีย์ admin_staff ในชีต Settings (ชื่อต้นคั่นลูกน้ำ) — ไม่ต้องเปลี่ยนรหัสกลาง
-// ADMIN_TOKEN ยังใช้ได้เท่าเดิมเป็นทางกู้ฉุกเฉินเมื่อ LINE/การผูกบัญชีมีปัญหา
+// ADMIN_TOKEN ยังใช้ได้เป็นทางกู้ฉุกเฉินเมื่อ LINE/การผูกบัญชีมีปัญหา
 
 // ตรวจ LINE access token กับ LINE โดยตรง — แบบเดียวกับ verifyLineToken_ ของโปรเจกต์หลัก
 // (ใช้เฉพาะ token ผู้ใช้ ไม่ต้องถือ LINE_CHANNEL_ACCESS_TOKEN — คุณสมบัติเดิมของโปรเจกต์นี้คงเดิม)
@@ -220,7 +223,7 @@ function adminActorFromLineProfile_(profile) {
 }
 
 // ตรวจสิทธิ์ทุกคำขอ — fail-closed ทุกกรณี (คืน { actor } ถ้าผ่าน, { error } ถ้าไม่ผ่าน)
-// สองทาง: รหัสกลาง ADMIN_TOKEN (เดิม ใช้ได้เท่าเดิมทุกประการ) หรือ LINE token ของผู้ได้รับสิทธิ์ (ใหม่)
+// สองทาง: รหัสกลาง ADMIN_TOKEN (ต้องยาวพอ) หรือ LINE token ของผู้ได้รับสิทธิ์
 function authenticateAdmin_(params) {
   const accessToken = String(params.accessToken || '').trim();
   if (accessToken) {
@@ -239,10 +242,10 @@ function authenticateAdmin_(params) {
     return { error: { ok: false, code: 'UNAUTHORIZED', error: 'เซสชัน LINE หมดอายุหรือไม่มีสิทธิ์ผู้ดูแล — กรุณาเข้าสู่ระบบใหม่' } };
   }
   const expected = String(PropertiesService.getScriptProperties().getProperty('ADMIN_TOKEN') || '').trim();
-  if (!expected) {
+  if (expected.length < ADMIN_TOKEN_MIN_LENGTH) {
     return { error: {
       ok: false, code: 'UNCONFIGURED',
-      error: 'ยังไม่ได้ตั้ง ADMIN_TOKEN — เปิดโปรเจกต์ Apps Script นี้ > Project Settings > Script Properties > เพิ่มคีย์ ADMIN_TOKEN (32 ตัวอักษร) แล้วลองใหม่',
+      error: 'ยังไม่ได้ตั้ง ADMIN_TOKEN หรือตั้งไว้สั้นกว่า ' + ADMIN_TOKEN_MIN_LENGTH + ' ตัวอักษร — เปิดโปรเจกต์ Apps Script นี้ > Project Settings > Script Properties > ตั้ง ADMIN_TOKEN ใหม่ แล้วลองอีกครั้ง',
     } };
   }
   const given = String(params.token || '');

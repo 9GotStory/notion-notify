@@ -408,7 +408,7 @@ function makeWebappApiHarness(sheetMap) {
     return vm.runInContext('handleAdminApiRequest_(__req)', ctx);
   }
 
-  return { ctx, sheets, callApi, cache, getFlushCount: () => flushCount };
+  return { ctx, sheets, callApi, cache, props, getFlushCount: () => flushCount };
 }
 
 {
@@ -866,6 +866,34 @@ function makeAuditHarness() {
     process.exitCode = 1;
   } else {
     console.log('PASS testAdminLoginFailuresAreRecorded');
+  }
+}
+
+{
+  const failures = [];
+  const assert = (cond, msg) => { if (!cond) failures.push(msg); };
+  const attempt = (configured, given) => {
+    const h = makeAuditHarness();
+    if (configured === null) h.props.delete('ADMIN_TOKEN');
+    else h.props.set('ADMIN_TOKEN', configured);
+    return { h, res: h.callApi('get_settings', { token: given }) };
+  };
+  const strong = 'k7'.repeat(16);
+  assert(attempt(strong, strong).res.ok === true, 'a 32-character token was rejected');
+  [['31 characters', strong.slice(1)], ['padded with spaces', strong.slice(1) + '   '], ['one character', 'x'], ['blank', '']]
+    .forEach(([label, token]) => {
+      const { h, res } = attempt(token, token.trim());
+      assert(res.ok === false && res.code === 'UNCONFIGURED', label + ' token was accepted: ' + res.code);
+      assert(/32/.test(res.error || ''), label + ' error does not state the required length');
+      assert(h.callApi('get_settings', { token: '', accessToken: 'line-admin' }).ok === true, label + ' token blocked LINE admins');
+    });
+  assert(attempt(null, 'anything').res.code === 'UNCONFIGURED', 'a missing token was accepted');
+
+  if (failures.length) {
+    console.error('FAIL testAdminTokenMinimumLength: ' + failures.join('; '));
+    process.exitCode = 1;
+  } else {
+    console.log('PASS testAdminTokenMinimumLength');
   }
 }
 

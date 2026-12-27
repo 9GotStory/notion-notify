@@ -15,6 +15,7 @@ function isAdminStaffKey_(staffKey, settings) {
 /** ตรวจสิทธิ์ผู้ดูแล คืนผู้ทำรายการ { id: ลง AuditLog, staff: null เมื่อใช้รหัสกลางซึ่งระบุตัวคนไม่ได้ } */
 function requireMainAdminToken_(body) {
   let deniedUserId = '';
+  const given = String((body && body.token) || '');
   // ทางเลือกนอกเหนือรหัสกลาง ADMIN_TOKEN: LINE token ของผู้ได้รับสิทธิ์ใน Settings (admin_staff)
   // — ผ่าน verification เดียวกับฟอร์มลา + ต้องผูกทำเนียบแล้ว (เหมือน admin_login ของ webapp)
   const accessToken = String((body && body.accessToken) || '').trim();
@@ -29,19 +30,26 @@ function requireMainAdminToken_(body) {
     } catch (err) {
       // LINE ขัดข้องชั่วคราว — อย่าตกไปชนรหัส ADMIN_TOKEN ที่ว่างเปล่า แล้วแจ้ง "รหัสไม่ถูกต้อง"
       // ผิดเรื่อง (ผู้ใช้ล็อกอินด้วย LINE อยู่ ไม่ได้พิมพ์รหัสผิด) เว้นแต่จะมีรหัสแนบมาให้ตรวจสำรอง
-      if (err && err.publicCode === 'LINE_UNAVAILABLE' && !String((body && body.token) || '').trim()) throw err;
+      if (err && err.publicCode === 'LINE_UNAVAILABLE' && !given.trim()) throw err;
       /* ตกไปที่การตรวจรหัสกลางตามปกติด้านล่าง */
+    }
+    // ล็อกอินด้วย LINE อย่างเดียว: ผลต้องขึ้นกับ LINE ไม่ใช่กับการตั้งค่ารหัสกลาง
+    if (!given.trim()) {
+      if (deniedUserId) recordAdminAuthFailure_(deniedUserId);
+      const err = new Error('เซสชัน LINE หมดอายุหรือไม่มีสิทธิ์ผู้ดูแล — กรุณาเข้าสู่ระบบใหม่');
+      err.publicCode = 'UNAUTHORIZED';
+      throw err;
     }
   }
   const expected = String(PropertiesService.getScriptProperties().getProperty('ADMIN_TOKEN') || '').trim();
-  if (!expected) {
-    const err = new Error('ยังไม่ได้ตั้ง ADMIN_TOKEN ใน Apps Script หลัก');
+  if (expected.length < ADMIN_TOKEN_MIN_LENGTH) {
+    const err = new Error('ยังไม่ได้ตั้ง ADMIN_TOKEN ใน Apps Script หลัก หรือตั้งไว้สั้นกว่า ' +
+      ADMIN_TOKEN_MIN_LENGTH + ' ตัวอักษร');
     err.publicCode = 'UNCONFIGURED';
     throw err;
   }
-  if (!secureEqual_(String((body && body.token) || ''), expected)) {
-    // ไม่ส่งรหัสมาเลยและไม่มีบัญชี LINE ที่ยืนยันแล้ว = เซสชันหมดอายุ ไม่ใช่การเดารหัส
-    if (deniedUserId || String((body && body.token) || '')) recordAdminAuthFailure_(deniedUserId);
+  if (!secureEqual_(given, expected)) {
+    if (given) recordAdminAuthFailure_(deniedUserId); // ไม่ส่งรหัสมาเลย = ยังไม่ล็อกอิน ไม่ใช่การเดารหัส
     const err = new Error('รหัสผู้ดูแลไม่ถูกต้อง');
     err.publicCode = 'UNAUTHORIZED';
     throw err;

@@ -821,6 +821,8 @@ runScenario('installTriggerAndSystemHealthReflect15MinutePollingAndDynamicConfig
 
   // collectSystemHealth_ warns about legacy trigger before installTrigger
   const beforeFindings = vm.runInContext('collectSystemHealth_()', context);
+  assert(beforeFindings.some(f => /ADMIN_TOKEN/.test(f[1]) && /32/.test(f[1])),
+    'collectSystemHealth_ must warn when ADMIN_TOKEN is missing or too short');
   assert(beforeFindings.some(f => f[0] === 'warn' && /15 นาที|เดิม/.test(f[1])),
     'collectSystemHealth_ must warn about unmigrated legacy trigger, got ' + JSON.stringify(beforeFindings));
 

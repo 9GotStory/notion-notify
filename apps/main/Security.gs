@@ -115,6 +115,8 @@ function appendAuditEvent_(requestId, actorId, action, entityId, beforeState, af
 
 // ---------- การเข้าหน้าผู้ดูแลที่ไม่ผ่าน ----------
 
+// ความยาวขั้นต่ำของรหัสกลาง — ค่าเดียวกับใน apps/webapp/WebApp.gs (เหตุผลอยู่ที่นั่น)
+const ADMIN_TOKEN_MIN_LENGTH = 32;
 const ADMIN_LOGIN_ALERT_ACTION = 'admin.login.alert';
 const ADMIN_LOGIN_ALERT_CHECKED_PROPERTY = 'ADMIN_LOGIN_ALERT_CHECKED_AT';
 const ADMIN_LOGIN_ALERT_SCAN_ROWS = 500;

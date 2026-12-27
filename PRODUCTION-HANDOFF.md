@@ -113,7 +113,7 @@ node scripts/test-apps-script.js
 
 ## 5. Gate 2 — ตัวตนผู้ดูแล
 
-สถานะปัจจุบัน: หน้า Admin ใช้ shared `ADMIN_TOKEN` ใน `sessionStorage` และส่ง token ไป Apps Script ผ่าน query string ตาม direct mode ที่เจ้าของระบบยอมรับ audit ยังไม่สามารถแยกชื่อผู้ดูแลแต่ละคนได้
+สถานะปัจจุบัน: หน้า Admin รับทั้ง LINE login ของผู้ที่อยู่ใน `admin_staff` และ shared `ADMIN_TOKEN` ใน `sessionStorage` โดยส่งไป Apps Script ใน body ของ POST ตาม direct mode ที่เจ้าของระบบยอมรับ audit แยกชื่อผู้ดูแลได้เฉพาะผู้ที่ล็อกอินด้วย LINE
 
 เจ้าของการตัดสินใจ: เจ้าของระบบความปลอดภัย/ทีม identity
 
@@ -215,7 +215,7 @@ HR ควรสร้างหนึ่งแถวต่อ:
 
 1. บันทึกว่า browser direct mode ไม่มี CORS allowlist/WAF/rate limit และ LINE webhook ตรวจ `X-Line-Signature` ไม่ได้ จึงต้องมีเอกสารอนุมัติ `ALLOW_UNSIGNED_LINE_WEBHOOK=TRUE` พร้อมวันทบทวน
 2. ตั้ง `ALLOW_UNSIGNED_LINE_WEBHOOK=TRUE` เฉพาะโปรเจกต์หลักที่ใช้งานจริง
-3. ใช้ `ADMIN_TOKEN` แบบสุ่มอย่างน้อย 32 ตัวอักษร เก็บใน Script Properties และหมุนตามรอบ
+3. ใช้ `ADMIN_TOKEN` แบบสุ่มอย่างน้อย 32 ตัวอักษร เก็บใน Script Properties และหมุนตามรอบ ระบบตรวจได้แค่ความยาว ผู้ตั้งต้องใช้ค่าสุ่มจริง ไม่ใช่ข้อความที่เดาได้
 4. เก็บ Apps Script URLs ใน GitHub Environment ไม่ commit ลง repository หรือเอกสารสาธารณะ
 5. ตรวจ Apps Script quota, Executions, Logs, `SecurityEvents` และ `AuditLog` ตามรอบที่กำหนด
 6. จำกัดผู้เข้าถึง GitHub Environment, Apps Script projects, Google Sheet และ Notion integrations
