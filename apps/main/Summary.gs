@@ -725,7 +725,7 @@ function cleanupOldLogs_(sheet, now, retentionValue) {
 function logResult_(date, status, detail) {
   const sheet = SpreadsheetApp.getActive().getSheetByName('Logs');
   const safeDetail = String(detail == null ? '' : detail).substring(0, 500); // กัน cell ยาวเกินไปถ้า error message ยาวผิดปกติ
-  sheet.appendRow([new Date(), Utilities.formatDate(date, 'Asia/Bangkok', 'yyyy-MM-dd'), status, safeDetail]);
+  sheet.appendRow(sheetRow_([new Date(), Utilities.formatDate(date, 'Asia/Bangkok', 'yyyy-MM-dd'), status, safeDetail]));
 }
 
 // ---------- จัดการ trigger ตรวจส่งข้อความทุก 15 นาที (ADR-0001) ----------

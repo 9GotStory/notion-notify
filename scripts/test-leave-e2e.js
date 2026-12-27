@@ -143,7 +143,7 @@ const context = vm.createContext({
                   if (!staff) throw new Error('unexpected Staff write row ' + row);
                   [staff.bindingStatus, staff.pendingLineUserId, staff.pendingLineDisplayName,
                     staff.bindingRequestedAt, staff.bindingApprovedBy, staff.bindingApprovedAt,
-                    staff.bindingRequestId] = values[0];
+                    staff.bindingRequestId] = values[0].map(value => (/^=/.test(value) ? '#FORMULA:' + value : String(value).replace(/^'/, '')));
                 },
               };
             },
@@ -337,6 +337,18 @@ test('session distinguishes registered and unregistered users', () => {
   assert(unregistered.ok && !unregistered.registered, 'unregistered session mismatch');
   assert(!unregistered.staffOptions && !unregistered.options.staffOptions,
     'unregistered session exposed the registered staff directory');
+});
+
+test('a LINE display name that looks like a formula is stored as text', () => {
+  const staff = state.roster.find(item => item.employeeId === 'EMP6');
+  const before = Object.assign({}, staff);
+  const profile = state.profiles['token-unknown'];
+  const displayName = profile.displayName;
+  profile.displayName = '=HYPERLINK("https://example.com","x")';
+  const result = api({ apiAction: 'bind', accessToken: 'token-unknown', employeeId: 'EMP6', requestId: requestId(97) });
+  assert(result.ok && staff.pendingLineDisplayName === profile.displayName, 'stored: ' + staff.pendingLineDisplayName);
+  profile.displayName = displayName;
+  Object.assign(staff, before);
 });
 
 test('blank system statuses become PENDING only after a valid bind request', () => {

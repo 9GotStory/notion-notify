@@ -15,6 +15,18 @@ function securityEventsSheet_() {
   return sheet;
 }
 
+// ข้อความที่ขึ้นต้นด้วย = ถูกชีตตีความเป็นสูตร ค่าจากภายนอก (เช่น ชื่อ LINE) จึงสั่งให้ชีตของเราทำงานได้
+// เติม ' นำหน้าเพื่อบังคับเป็นข้อความ (ชีตไม่แสดงและไม่คืน ' ตอนอ่าน) — อ่านแล้วเขียนกลับจึงต้องผ่านที่นี่ซ้ำ
+// ตัวเลขติดลบ/มีเครื่องหมายบวกยังเป็นตัวเลขตามเดิม (คู่กับ adminSheetText_ ใน apps/webapp/WebApp.gs)
+function sheetText_(value) {
+  return typeof value === 'string' && /^[=+\-@]/.test(value) && isNaN(Number(value)) ? "'" + value : value;
+}
+
+/** ใช้กับทุกแถวที่เขียนลงชีต (มี contract ใน scripts/check-syntax.js บังคับ) */
+function sheetRow_(values) {
+  return values.map(value => sheetText_(value));
+}
+
 function secureEqual_(left, right) {
   const a = String(left || '');
   const b = String(right || '');
@@ -89,7 +101,7 @@ function claimSecurityEventOnce_(type, id, ttlMs) {
       if (expiresAt && expiresAt < now) sheet.deleteRow(3 + i);
       else if (String(rows[i][1]) === type && String(rows[i][2]) === eventId) return false;
     }
-    sheet.appendRow([new Date(now), type, eventId, new Date(now + ttlMs)]);
+    sheet.appendRow(sheetRow_([new Date(now), type, eventId, new Date(now + ttlMs)]));
     return true;
   } finally {
     lock.releaseLock();
@@ -107,10 +119,10 @@ function appendAuditEvent_(requestId, actorId, action, entityId, beforeState, af
     ]);
     sheet.hideSheet();
   }
-  sheet.appendRow([
+  sheet.appendRow(sheetRow_([
     new Date(), String(requestId || ''), String(actorId || ''), String(action || ''), String(entityId || ''),
     String(beforeState || '').substring(0, 500), String(afterState || '').substring(0, 500),
-  ]);
+  ]));
 }
 
 // ---------- การเข้าหน้าผู้ดูแลที่ไม่ผ่าน ----------

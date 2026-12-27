@@ -69,6 +69,18 @@ function adminSpreadsheetId_() {
   return id;
 }
 
+// ข้อความที่ขึ้นต้นด้วย = ถูกชีตตีความเป็นสูตร ค่าจากภายนอก (เช่น ชื่อ LINE) จึงสั่งให้ชีตของเราทำงานได้
+// เติม ' นำหน้าเพื่อบังคับเป็นข้อความ (ชีตไม่แสดงและไม่คืน ' ตอนอ่าน) — อ่านแล้วเขียนกลับจึงต้องผ่านที่นี่ซ้ำ
+// ตัวเลขติดลบ/มีเครื่องหมายบวกยังเป็นตัวเลขตามเดิม (คู่กับ sheetText_ ใน apps/main/Security.gs)
+function adminSheetText_(value) {
+  return typeof value === 'string' && /^[=+\-@]/.test(value) && isNaN(Number(value)) ? "'" + value : value;
+}
+
+/** ใช้กับทุกแถวที่เขียนลงชีต (มี contract ใน scripts/check-syntax.js บังคับ) */
+function adminSheetRow_(values) {
+  return values.map(value => adminSheetText_(value));
+}
+
 function adminSecureEqual_(left, right) {
   const a = String(left || '');
   const b = String(right || '');
@@ -279,9 +291,9 @@ function adminAuditSheet_() {
 /** before/after เป็น object (จดเป็น JSON จึงไม่ถูกตีความเป็นสูตร) หรือ null เมื่อเป็นการเพิ่ม/ลบ */
 function appendAdminAudit_(actor, action, entity, before, after, requestId) {
   const encode = value => (value ? JSON.stringify(value).substring(0, ADMIN_AUDIT_VALUE_MAX) : '');
-  adminAuditSheet_().appendRow([
+  adminAuditSheet_().appendRow(adminSheetRow_([
     new Date(), String(requestId || ''), actor.id, 'admin.' + action, entity, encode(before), encode(after),
-  ]);
+  ]));
 }
 
 /** จับคู่ค่าของแถวกับชื่อคอลัมน์ ให้อ่าน AuditLog ได้โดยไม่ต้องเปิดชีตต้นทางเทียบ */
@@ -585,22 +597,21 @@ function api_saveSettings(newSettings, actor) {
       const valueRange = sheet.getRange(3, 2, rowCount, 1);
       const currentValues = valueRange.getValues();
       const currentFormulas = valueRange.getFormulas();
-      const values = keys.map(([key], i) => {
+      valueRange.setValues(keys.map(([key], i) => {
         const k = String(key).trim();
         if (k) existingKeys.add(k);
         if (k && Object.prototype.hasOwnProperty.call(newSettings, k)) {
-          return [formatSettingValueForSave_(k, newSettings[k])];
+          return [adminSheetText_(formatSettingValueForSave_(k, newSettings[k]))];
         }
         // รักษาชนิด Date/Number และสูตรของค่าที่หน้า admin ไม่ได้แก้
-        return [currentFormulas[i][0] || currentValues[i][0]];
-      });
-      valueRange.setValues(values);
+        return [currentFormulas[i][0] || adminSheetText_(currentValues[i][0])];
+      }));
     }
     Object.keys(newSettings).forEach(rawKey => {
       const k = String(rawKey || '').trim();
       if (!k || k.indexOf('_') === 0 || existingKeys.has(k)) return;
       if (!Object.prototype.hasOwnProperty.call(ADMIN_SETTING_DESCRIPTIONS, k)) return;
-      sheet.appendRow([k, formatSettingValueForSave_(k, newSettings[rawKey]), ADMIN_SETTING_DESCRIPTIONS[k]]);
+      sheet.appendRow(adminSheetRow_([k, formatSettingValueForSave_(k, newSettings[rawKey]), ADMIN_SETTING_DESCRIPTIONS[k]]));
       existingKeys.add(k);
     });
     // จดเฉพาะคีย์ที่เขียนลงชีตจริงและค่าเปลี่ยน — หน้าเว็บส่งมาทั้งฟอร์มทุกครั้ง
@@ -658,7 +669,7 @@ function api_addHoliday(date, name, type, actor) {
       throw new Error('วันที่นี้มีอยู่ในรายการวันหยุดแล้ว กรุณาแก้ไขรายการเดิม');
     }
     const values = [String(date).trim(), String(name).trim(), type];
-    sheet.appendRow(values);
+    sheet.appendRow(adminSheetRow_(values));
     appendAdminAudit_(actor, 'add_holiday', 'Holidays', null, auditRow_(HOLIDAY_AUDIT_COLUMNS, values));
   });
   return { ok: true };
@@ -1008,7 +1019,7 @@ function api_addBalance(yearBE, name, leaveType, carryIn, usedExtra, reason, req
       return { ok: true, duplicate: true, requestId: id };
     }
     const values = balanceRowValues_(yearBE, name, leaveType, carryIn, usedExtra, reason, id, actor.label);
-    sheet.appendRow(values);
+    sheet.appendRow(adminSheetRow_(values));
     appendAdminAudit_(actor, 'add_balance', 'LeaveBalances', null, auditRow_(BALANCE_AUDIT_COLUMNS, values), id);
     return { ok: true, requestId: id };
   });
@@ -1025,7 +1036,7 @@ function api_updateBalance(rowNumber, version, yearBE, name, leaveType, carryIn,
     const existing = sheet.getRange(row, 1, 1, 9).getDisplayValues()[0];
     // เวลาบันทึกเปลี่ยนเป็นตอนแก้ ช่องผู้บันทึกจึงต้องเป็นผู้แก้ด้วย (ผู้บันทึกเดิมอยู่ใน AuditLog)
     const values = balanceRowValues_(yearBE, name, leaveType, carryIn, usedExtra, reason, existing[7], actor.label);
-    sheet.getRange(row, 1, 1, 9).setValues([values]);
+    sheet.getRange(row, 1, 1, 9).setValues([adminSheetRow_(values)]);
     appendAdminAudit_(actor, 'update_balance', 'LeaveBalances', auditRow_(BALANCE_AUDIT_COLUMNS, existing),
       auditRow_(BALANCE_AUDIT_COLUMNS, values));
   });
@@ -1145,7 +1156,7 @@ function api_addQuotaProfile(yearBE, employmentType, leaveType, quota, note, act
     const sheet = getSheet_('QuotaProfiles');
     const values = quotaProfileRowValues_(yearBE, employmentType, leaveType, quota, note);
     requireUniqueQuotaProfile_(sheet, values, 0);
-    sheet.appendRow(values);
+    sheet.appendRow(adminSheetRow_(values));
     appendAdminAudit_(actor, 'add_quota_profile', 'QuotaProfiles', null, auditRow_(QUOTA_AUDIT_COLUMNS, values));
   });
   return { ok: true };
@@ -1163,7 +1174,7 @@ function api_updateQuotaProfile(rowNumber, version, yearBE, employmentType, leav
     const values = quotaProfileRowValues_(yearBE, employmentType, leaveType, quota, note);
     requireUniqueQuotaProfile_(sheet, values, row);
     const existing = sheet.getRange(row, 1, 1, 5).getDisplayValues()[0];
-    sheet.getRange(row, 1, 1, 5).setValues([values]);
+    sheet.getRange(row, 1, 1, 5).setValues([adminSheetRow_(values)]);
     appendAdminAudit_(actor, 'update_quota_profile', 'QuotaProfiles', auditRow_(QUOTA_AUDIT_COLUMNS, existing),
       auditRow_(QUOTA_AUDIT_COLUMNS, values));
   });
@@ -1195,7 +1206,7 @@ function api_setStaffPosition(staffKey, position, actor) {
       const rowKey = (String(data[i][1]).trim() + ' ' + String(data[i][2]).trim()).replace(/\s+/g, ' ');
       if (rowKey === key) {
         const before = sheet.getRange(3 + i, 5).getDisplayValue();
-        sheet.getRange(3 + i, 5).setValue(value);
+        sheet.getRange(3 + i, 5).setValue(adminSheetText_(value));
         appendAdminAudit_(actor, 'set_staff_position', 'Staff:' + key, { position: before }, { position: value });
         return { ok: true };
       }
@@ -1222,7 +1233,7 @@ function api_setStaffEmploymentType(staffKey, employmentType, actor) {
       const rowKey = (String(data[i][1]).trim() + ' ' + String(data[i][2]).trim()).replace(/\s+/g, ' ');
       if (rowKey === key) {
         const before = sheet.getRange(3 + i, 9).getDisplayValue();
-        sheet.getRange(3 + i, 9).setValue(type);
+        sheet.getRange(3 + i, 9).setValue(adminSheetText_(type));
         appendAdminAudit_(actor, 'set_staff_employment_type', 'Staff:' + key,
           { employmentType: before }, { employmentType: type });
         return { ok: true };
@@ -1277,13 +1288,13 @@ function api_reviewStaffBinding_(rowNumber, version, decision, reason, actor) {
       approvedValues[9] = '';
       approvedValues[10] = actor.label + ': ' + reviewReason;
       approvedValues[11] = Utilities.formatDate(new Date(), 'Asia/Bangkok', 'yyyy-MM-dd HH:mm');
-      sheet.getRange(row, 6, 1, 12).setValues([approvedValues]);
+      sheet.getRange(row, 6, 1, 12).setValues([adminSheetRow_(approvedValues)]);
     } else {
       sheet.getRange(row, 6, 1, 3).setValues([['', '', '']]);
-      sheet.getRange(row, 12, 1, 6).setValues([[
+      sheet.getRange(row, 12, 1, 6).setValues([adminSheetRow_([
         'REJECTED', '', '', '', actor.label + ': ' + reviewReason,
         Utilities.formatDate(new Date(), 'Asia/Bangkok', 'yyyy-MM-dd HH:mm'),
-      ]]);
+      ])]);
     }
     const staffKey = (values[1] + ' ' + values[2]).trim().replace(/\s+/g, ' ');
     appendAdminAudit_(actor, action === 'APPROVE' ? 'approve_staff_binding' : 'reject_staff_binding', 'Staff:' + staffKey,
@@ -1410,7 +1421,7 @@ function api_saveApprovers_(rows, expectedVersion, actor) {
       throw new Error('ตารางผู้อนุมัติถูกแก้ไขโดยผู้อื่นแล้ว กรุณาโหลดข้อมูลใหม่ก่อนบันทึก');
     }
     if (lastRow >= 3) sheet.getRange(3, 1, lastRow - 2, 3).clearContent();
-    if (values.length) sheet.getRange(3, 1, values.length, 3).setValues(values);
+    if (values.length) sheet.getRange(3, 1, values.length, 3).setValues(values.map(adminSheetRow_));
     // เขียนทับทั้งตาราง แต่จดเฉพาะกลุ่มงานที่เพิ่ม/ลบ/เปลี่ยน
     const byGroup = table => table.reduce((all, row) => (String(row[0]).trim() || String(row[1]).trim()
       ? Object.assign(all, { [String(row[0]).trim()]: { names: String(row[1]).trim(),

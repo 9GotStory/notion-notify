@@ -234,12 +234,12 @@ function checkAdminStaffUxContracts() {
     'position: s.position',
     'positionOptions: String(settings.position_options',
     'set_staff_position: (p, actor) => api_setStaffPosition(p.staffKey, p.position, actor)',
-    'sheet.getRange(3 + i, 5).setValue(value)',
+    'sheet.getRange(3 + i, 5).setValue(adminSheetText_(value))',
     'function adminStaffRosterComplete_(values)',
     "employmentStatus && employmentStatus !== 'ACTIVE'",
     "approvedValues[5] = 'ACTIVE'",
     "approvedValues[6] = 'APPROVED'",
-    'sheet.getRange(row, 6, 1, 12).setValues([approvedValues])',
+    'sheet.getRange(row, 6, 1, 12).setValues([adminSheetRow_(approvedValues)])',
     'function adminApproverDirectory_()',
     'groupOptions: Array.from(new Set(roster.map(staff => staff.group).filter(Boolean)))',
     "if (!groupOptions.has(group)) return { ok: false, error:",
@@ -848,7 +848,31 @@ walk(path.join(root, 'web'))
     }
   });
 
+// Text starting with "=" becomes a live formula, so every sheet write must go through the escaping helpers.
+// Config.gs is setup code that writes constants; only its Settings writers take values from elsewhere.
+function checkSheetWritesAreEscaped() {
+  walk(path.join(root, 'apps')).filter(file => file.endsWith('.gs') && !/Tests\.gs$/.test(file)).forEach(file => {
+    let source = fs.readFileSync(file, 'utf8');
+    if (path.basename(file) === 'Config.gs') source = source.slice(source.indexOf('function setSettingValue_('));
+    const pattern = /\.(?:appendRow|setValues?)\(/g;
+    let match;
+    while ((match = pattern.exec(source))) {
+      let end = pattern.lastIndex;
+      for (let depth = 1; depth && end < source.length; end++) {
+        if (source[end] === '(') depth++;
+        else if (source[end] === ')') depth--;
+      }
+      const argument = source.slice(pattern.lastIndex, end - 1);
+      const onlyLiterals = /^[[\],\s]*$/.test(argument.replace(/'[^']*'/g, ''));
+      if (onlyLiterals || /[sS]heet(?:Row|Text)_\b/.test(argument)) continue;
+      console.error(path.relative(root, file) + ': sheet write without escaping: ' + argument.trim().slice(0, 80));
+      process.exitCode = 1;
+    }
+  });
+}
+
 checkAdminViewContracts();
+checkSheetWritesAreEscaped();
 checkDirectModeContracts();
 checkPagesWorkflowDeployContracts();
 checkLiffFormUxContracts();

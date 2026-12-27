@@ -231,9 +231,9 @@ function apiBind_(body) {
 
     const requestedAt = Utilities.formatDate(new Date(), 'Asia/Bangkok', 'yyyy-MM-dd HH:mm');
     const sheet = SpreadsheetApp.getActive().getSheetByName('Staff');
-    sheet.getRange(staff.row, 12, 1, 7).setValues([[
+    sheet.getRange(staff.row, 12, 1, 7).setValues([sheetRow_([
       STAFF_BINDING_STATUS.pending, profile.userId, profile.displayName, requestedAt, '', '', requestId,
-    ]]);
+    ])]);
     SpreadsheetApp.flush();
     appendAuditEvent_(requestId, profile.userId, 'staff.binding.request', employeeId, '', STAFF_BINDING_STATUS.pending);
     logResult_(new Date(), 'leave-bind', 'รับคำขอผูกบัญชีของ ' + staffDisplayName_(staff) + ' รอผู้ดูแลอนุมัติ');

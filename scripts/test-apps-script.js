@@ -300,8 +300,11 @@ function makeFakeAdminSheet(initialRows, initialFormulas) {
             while (rows.length <= r0 + r) rows.push([]);
             ensureFormulaRow(r0 + r);
             for (let c = 0; c < numCols; c++) {
-              const val = newValues[r][c];
-              if (typeof val === 'string' && val.startsWith('=')) {
+              // A leading apostrophe forces text and is not part of the stored value.
+              const raw = newValues[r][c];
+              const isText = typeof raw === 'string' && raw.startsWith("'");
+              const val = isText ? raw.slice(1) : raw;
+              if (!isText && typeof val === 'string' && val.startsWith('=')) {
                 const preservedEvaluated = formulas[r0 + r][c0 + c] === val ? rows[r0 + r][c0 + c] : val;
                 formulas[r0 + r][c0 + c] = val;
                 rows[r0 + r][c0 + c] = preservedEvaluated;
@@ -315,9 +318,9 @@ function makeFakeAdminSheet(initialRows, initialFormulas) {
       };
     },
     appendRow(rowValues) {
-      const copy = rowValues.slice();
+      const copy = rowValues.map(val => (typeof val === 'string' && val.startsWith("'") ? val.slice(1) : val));
       rows.push(copy);
-      formulas.push(copy.map(val => (typeof val === 'string' && val.startsWith('=') ? val : '')));
+      formulas.push(rowValues.map(val => (typeof val === 'string' && val.startsWith('=') ? val : '')));
       this.appendedRows.push(copy);
     },
   };
@@ -866,6 +869,80 @@ function makeAuditHarness() {
     process.exitCode = 1;
   } else {
     console.log('PASS testAdminLoginFailuresAreRecorded');
+  }
+}
+
+{
+  const failures = [];
+  const assert = (cond, msg) => { if (!cond) failures.push(msg); };
+  const evil = '=HYPERLINK("https://example.com")';
+  const formulasIn = h => Object.keys(h.sheets).flatMap(name =>
+    h.sheets[name].formulas.flat().filter(Boolean).map(value => name + ': ' + value));
+  // Every reference list and staff name already holds formula-looking text, as a prior safe write would leave it.
+  const harness = () => {
+    const h = makeAuditHarness();
+    const set = (sheet, row, col, value) => { h.sheets[sheet].rows[row - 1][col - 1] = value; };
+    ['leave_type_options', 'employment_type_options', 'position_options'].forEach(key => {
+      h.sheets.Settings.rows.find(row => row[0] === key)[1] += ',=X1';
+    });
+    set('Staff', 4, 14, evil);
+    set('Staff', 5, 2, '=A1');
+    set('Staff', 5, 4, '=G1');
+    return h;
+  };
+  const save = (h, action, params) => {
+    const res = h.callApi(action, params);
+    assert(res.ok === true, action + ' failed: ' + JSON.stringify(res));
+    assert(formulasIn(h).length === 0, action + ' stored a formula: ' + formulasIn(h).join(' | '));
+    return h;
+  };
+  const staffRow = h => h.callApi('get_quota_profiles').staff.find(item => item.row === 4);
+  const settings = (h, changes) => ({ data: JSON.stringify(Object.assign(
+    { _version: h.callApi('get_settings').settings._version }, changes)) });
+
+  let h = harness();
+  save(h, 'save_settings', settings(h, { position_options: evil }));
+  assert(h.callApi('get_settings').settings.position_options === evil, 'the saved setting changed');
+  // Saving another key rewrites the whole column, so stored text must survive that too.
+  save(h, 'save_settings', settings(h, { message_format: 'flex' }));
+  assert(h.callApi('get_settings').settings.position_options === evil, 'a later save changed the stored text');
+
+  h = save(harness(), 'add_holiday', { date: '2026-12-10', name: evil, type: 'ชดเชย' });
+  assert(h.sheets.Holidays.rows[3][1] === evil, 'holiday name changed');
+  const balance = { yearBE: '2570', name: '=A1 พนักงาน', leaveType: '=X1', carryIn: '-2', usedExtra: '', reason: evil };
+  h = save(harness(), 'add_balance', Object.assign({ requestId: '00000000-0000-4000-8000-000000000009' }, balance, { carryIn: '2' }));
+  assert(h.sheets.LeaveBalances.rows[3][5] === evil, 'balance reason changed');
+  assert(h.callApi('add_balance', Object.assign({ requestId: '00000000-0000-4000-8000-000000000009' }, balance, { carryIn: '2' }))
+    .duplicate === true, 'escaping broke the duplicate check');
+  save(h, 'update_balance', Object.assign({}, h.callApi('get_balances').balances.find(item => item.row === 3), balance, { carryIn: '3' }));
+  const quota = { yearBE: '', employmentType: '=X1', leaveType: '=X1', quota: '10', note: evil };
+  h = save(harness(), 'add_quota_profile', quota);
+  save(h, 'update_quota_profile', Object.assign({}, h.callApi('get_quota_profiles').profiles.find(item => item.row === 4), { quota: '11' }));
+  save(harness(), 'set_staff_position', { staffKey: 'สมชาย ดูแล', position: '=X1' });
+  save(harness(), 'set_staff_employment_type', { staffKey: 'สมชาย ดูแล', employmentType: '=X1' });
+  h = harness();
+  save(h, 'approve_staff_binding', Object.assign(staffRow(h), { reason: evil }));
+  assert(h.sheets.Staff.rows[3][6] === evil, 'approved LINE name changed: ' + h.sheets.Staff.rows[3][6]);
+  h = harness();
+  save(h, 'reject_staff_binding', Object.assign(staffRow(h), { reason: evil }));
+  h = harness();
+  h.sheets.Staff.rows[4][5] = 'U-formula';
+  save(h, 'save_approvers', { version: h.callApi('get_approvers').version,
+    data: JSON.stringify([{ group: '=G1', names: '=A1 พนักงาน', forward: false }]) });
+
+  const cell = value => { h.ctx.__value = value; return vm.runInContext('adminSheetText_(__value)', h.ctx); };
+  const mainCell = value => { context.__value = value; return vm.runInContext('sheetText_(__value)', context); };
+  [['=1+1', "'=1+1"], ['+A1', "'+A1"], ['-A1', "'-A1"], ['@x', "'@x"], ['-', "'-"], ['-2', '-2'], ['+1.5', '+1.5'],
+    ['', ''], ['สมชาย', 'สมชาย'], ['a=b', 'a=b'], [-2, -2], [true, true], [null, null]].forEach(([input, expected]) => {
+    assert(cell(input) === expected && mainCell(input) === expected, 'cell text for ' + JSON.stringify(input) + ': ' +
+      cell(input) + ' / ' + mainCell(input));
+  });
+
+  if (failures.length) {
+    console.error('FAIL testAdminWritesNeverStoreFormulas: ' + failures.join('; '));
+    process.exitCode = 1;
+  } else {
+    console.log('PASS testAdminWritesNeverStoreFormulas');
   }
 }
 

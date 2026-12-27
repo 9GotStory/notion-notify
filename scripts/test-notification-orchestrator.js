@@ -29,6 +29,13 @@ function formatDate(date, timeZone, format) {
   return format.replace(/yyyy|yy|MM|dd|HH|mm|ss/g, token => replacements[token]);
 }
 
+// Like Google Sheets: a leading "=" makes a formula, a leading apostrophe forces text and is not stored.
+function storedCell(value) {
+  if (typeof value !== 'string') return value;
+  if (value.startsWith('=')) return '#FORMULA:' + value;
+  return value.startsWith("'") ? value.slice(1) : value;
+}
+
 function createFakeSheet(name, initialRows) {
   const rows = (initialRows || []).map(row => row.slice());
   return {
@@ -69,13 +76,13 @@ function createFakeSheet(name, initialRows) {
         },
         setValue(value) {
           while (rows.length <= rStart) rows.push([]);
-          rows[rStart][cStart] = value;
+          rows[rStart][cStart] = storedCell(value);
         },
         setValues(values) {
           values.forEach((line, rIdx) => {
             while (rows.length <= rStart + rIdx) rows.push([]);
             line.forEach((val, cIdx) => {
-              rows[rStart + rIdx][cStart + cIdx] = val;
+              rows[rStart + rIdx][cStart + cIdx] = storedCell(val);
             });
           });
         },
@@ -84,7 +91,7 @@ function createFakeSheet(name, initialRows) {
       };
     },
     appendRow(row) {
-      rows.push(row.slice());
+      rows.push(row.map(storedCell));
     },
     deleteRows(startRow, count) {
       rows.splice(startRow - 1, count);
@@ -872,4 +879,27 @@ runScenario('doPostAcceptsDirectApiAndRejectsLineWebhookUntilExplicitlyEnabled',
   state.props.set('ALLOW_UNSIGNED_LINE_WEBHOOK', 'TRUE');
   assert(post(webhook).status === 'ok' && handled() === 'api:session,postback:evt-1',
     'LINE webhook must be processed when explicitly enabled');
+});
+
+runScenario('externalTextIsNeverStoredAsASheetFormula', () => {
+  const { context, state } = createNotificationHarness({ now: '2026-08-06T07:00:00+07:00' });
+  const formula = '=IMPORTXML("https://example.com","//a")';
+  context.__formula = formula;
+  vm.runInContext(`
+    claimSecurityEventOnce_('line-webhook', __formula, 60000);
+    appendAuditEvent_(__formula, __formula, 'test', __formula, __formula, __formula);
+    logResult_(new Date(), __formula, __formula);
+    setSettingValue_('new_key', __formula);
+    setSettingValue_('new_key', __formula);
+    upsertSettingRow_('seeded_key', __formula, __formula);
+  `, context);
+  const cells = name => state.sheets.get(name).rows.slice(-1)[0];
+  assert(cells('SecurityEvents')[2] === formula, 'SecurityEvents stored ' + cells('SecurityEvents')[2]);
+  [1, 2, 4, 5, 6].forEach(i => assert(cells('AuditLog')[i] === formula, 'AuditLog stored ' + cells('AuditLog')[i]));
+  [2, 3].forEach(i => assert(cells('Logs')[i] === formula, 'Logs stored ' + cells('Logs')[i]));
+  const settings = state.sheets.get('Settings').rows;
+  assert(settings.find(row => row[0] === 'new_key')[1] === formula, 'Settings stored a formula');
+  assert(settings.find(row => row[0] === 'seeded_key')[2] === formula, 'Settings description stored a formula');
+  assert(vm.runInContext("claimSecurityEventOnce_('line-webhook', __formula, 60000)", context) === false,
+    'escaping broke duplicate event detection');
 });

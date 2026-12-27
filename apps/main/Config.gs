@@ -681,11 +681,11 @@ function setSettingValue_(key, value) {
   const data = lastRow >= 3 ? sheet.getRange(3, 1, lastRow - 2, 1).getValues() : [];
   for (let i = 0; i < data.length; i++) {
     if (String(data[i][0]).trim() === key) {
-      sheet.getRange(3 + i, 2).setValue(value);
+      sheet.getRange(3 + i, 2).setValue(sheetText_(value));
       return;
     }
   }
-  sheet.appendRow([key, value, '']);
+  sheet.appendRow(sheetRow_([key, value, '']));
 }
 
 // เติม key/value/description ลงชีต Settings ถ้ายังไม่มี key นั้น — คืน true ถ้าเพิ่ม, false ถ้ามีอยู่แล้ว
@@ -696,7 +696,7 @@ function upsertSettingRow_(key, value, description) {
   for (let i = 0; i < data.length; i++) {
     if (String(data[i][0]).trim() === key) return false;
   }
-  sheet.appendRow([key, value, description || '']);
+  sheet.appendRow(sheetRow_([key, value, description || '']));
   return true;
 }
 
