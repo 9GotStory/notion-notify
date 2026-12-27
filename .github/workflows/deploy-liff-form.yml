@@ -46,10 +46,6 @@ jobs:
       - name: Run Apps Script unit tests
         run: node scripts/test-apps-script.js
 
-      - name: Run security gateway tests
-        working-directory: gateway
-        run: npm test
-
       - name: Check Apps Script and inline browser syntax
         run: node scripts/check-syntax.js
 

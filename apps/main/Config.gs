@@ -63,6 +63,7 @@ function onOpen() {
     .addItem('เติมสิทธิ์วันลาตามระเบียบ', 'seedLeaveQuotaDefaults')
     .addItem('เปิด/ปิดระบบลา', 'toggleLeaveSystem')
     .addItem('เปิด/ปิดการอนุมัติใบลา', 'toggleLeaveApproval')
+    .addItem('ส่งการ์ดอนุมัติใหม่ให้ใบที่ค้าง', 'resendPendingLeaveCards')
     .addToUi();
 }
 
@@ -441,16 +442,17 @@ function collectSystemHealth_() {
   if (!props.getProperty('NOTION_TOKEN')) {
     findings.push(['warn', 'ยังไม่ตั้ง NOTION_TOKEN ใน Script Properties — อ่าน/เขียน Notion ไม่ได้']);
   }
+  if (String(props.getProperty('ADMIN_TOKEN') || '').trim().length < ADMIN_TOKEN_MIN_LENGTH) {
+    findings.push(['warn', 'ADMIN_TOKEN ยังไม่ได้ตั้งหรือสั้นกว่า ' + ADMIN_TOKEN_MIN_LENGTH +
+      ' ตัวอักษร — จัดการใบลาด้วยรหัสกลางไม่ได้ (ผู้ดูแลที่ล็อกอินด้วย LINE ยังใช้ได้) ต้องตั้งค่าเดียวกันในโปรเจกต์ webapp ด้วย']);
+  }
   if (!props.getProperty('LOGIN_CHANNEL_ID')) {
     findings.push(['warn', 'ยังไม่ตั้ง LOGIN_CHANNEL_ID — ระบบปฏิเสธการเข้าสู่ระบบ LIFF จนกว่าจะตั้งค่าให้ตรงกับ LINE Login channel']);
   }
-  if (allowLegacyDirectRequests_()) {
-    findings.push(['info', 'Direct mode สำหรับ browser เปิดอยู่ตามความเสี่ยงที่เจ้าของระบบยอมรับ']);
-  }
   if (allowUnsignedLineWebhook_()) {
-    findings.push(['warn', 'ALLOW_UNSIGNED_LINE_WEBHOOK=TRUE — LINE webhook ตรงตรวจลายเซ็นไม่ได้ ควรใช้ gateway แล้วลบค่านี้']);
-  } else if (!props.getProperty('GATEWAY_SHARED_SECRET')) {
-    findings.push(['warn', 'LINE webhook ต้องผ่าน gateway แต่ยังไม่ตั้ง GATEWAY_SHARED_SECRET ใน Script Properties']);
+    findings.push(['warn', 'ALLOW_UNSIGNED_LINE_WEBHOOK=TRUE — LINE webhook ตรวจลายเซ็นไม่ได้ ใช้ตามความเสี่ยงที่เจ้าของระบบยอมรับ']);
+  } else {
+    findings.push(['warn', 'LINE webhook ถูกปิดอยู่ — ปุ่มอนุมัติใน LINE และการจับคู่กลุ่มใช้ไม่ได้จนกว่าจะตั้ง ALLOW_UNSIGNED_LINE_WEBHOOK=TRUE']);
   }
 
   // ชีต Approvers
@@ -634,6 +636,44 @@ function toggleLeaveApproval() {
   }
 }
 
+// ส่งการ์ดใหม่ให้ใบที่รออนุมัติทั้งหมด — ใช้หลังอัปเดตระบบหรือเปลี่ยนกุญแจเซ็นปุ่มที่ทำให้การ์ดเดิมกดไม่ได้
+function resendPendingLeaveCards() {
+  const ui = SpreadsheetApp.getUi();
+  const settings = getSettings_();
+  const dbId = String(settings.leave_database_id || '').trim();
+  if (!dbId || dbId === 'your_leave_database_id') {
+    ui.alert('ยังไม่มี leave_database_id ในชีต Settings');
+    return;
+  }
+  const count = queryPendingLeaves_(dbId).length;
+  if (!count) {
+    ui.alert('ไม่มีใบลาที่รออนุมัติ');
+    return;
+  }
+  const answer = ui.alert('ส่งการ์ดอนุมัติใหม่',
+    'จะส่งการ์ดใหม่ถึงผู้อนุมัติของใบที่ค้าง ' + count + ' ใบ (นับโควตาข้อความ LINE) ต้องการส่งหรือไม่?',
+    ui.ButtonSet.YES_NO);
+  if (answer !== ui.Button.YES) return;
+
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(10000)) {
+    ui.alert('ระบบกำลังประมวลผลใบลาอื่นอยู่ กรุณาลองอีกครั้ง');
+    return;
+  }
+  let result;
+  try {
+    result = resendPendingLeaveCards_(settings);
+  } finally {
+    lock.releaseLock();
+  }
+  ui.alert('ส่งการ์ดอนุมัติใหม่',
+    'ส่งสำเร็จ ' + result.sent + ' ใบ\nส่งไม่สำเร็จ ' + result.failed + ' ใบ (ดูชีต Logs)' +
+    (result.needsReassign.length
+      ? '\n\nต้องเปลี่ยนผู้อนุมัติก่อน เพราะผู้อนุมัติเดิมไม่อยู่ในสถานะใช้งาน:\n- ' + result.needsReassign.join('\n- ')
+      : ''),
+    ui.ButtonSet.OK);
+}
+
 // เขียนทับค่าของ key ที่มีอยู่ (ต่างจาก upsertSettingRow_ ที่ไม่แตะของเดิม) — ไม่มีแถวก็เพิ่มใหม่
 function setSettingValue_(key, value) {
   const sheet = SpreadsheetApp.getActive().getSheetByName('Settings');
@@ -641,11 +681,11 @@ function setSettingValue_(key, value) {
   const data = lastRow >= 3 ? sheet.getRange(3, 1, lastRow - 2, 1).getValues() : [];
   for (let i = 0; i < data.length; i++) {
     if (String(data[i][0]).trim() === key) {
-      sheet.getRange(3 + i, 2).setValue(value);
+      sheet.getRange(3 + i, 2).setValue(sheetText_(value));
       return;
     }
   }
-  sheet.appendRow([key, value, '']);
+  sheet.appendRow(sheetRow_([key, value, '']));
 }
 
 // เติม key/value/description ลงชีต Settings ถ้ายังไม่มี key นั้น — คืน true ถ้าเพิ่ม, false ถ้ามีอยู่แล้ว
@@ -656,7 +696,7 @@ function upsertSettingRow_(key, value, description) {
   for (let i = 0; i < data.length; i++) {
     if (String(data[i][0]).trim() === key) return false;
   }
-  sheet.appendRow([key, value, description || '']);
+  sheet.appendRow(sheetRow_([key, value, description || '']));
   return true;
 }
 
@@ -675,11 +715,10 @@ function testLeaveCardNow() {
       leaveType: 'ลากิจ',
       start: bangkokTodayStr_(),
       end: bangkokTodayStr_(),
-      reason: 'ไปต่อด่านที่ว่าการอำเภอ (ข้อมูลตัวอย่าง)',
       status: LEAVE_STATUS.pendingApprover,
       workDays: 1,
     };
-    const bubble = buildLeaveApprovalBubble_(samplePage);
+    const bubble = buildLeaveGroupApprovalBubble_(samplePage);
     sendLineMessage_(settings.line_group_id, {
       type: 'flex',
       altText: '🧪 การ์ดขออนุมัติใบลา (ตัวอย่าง) — ' + samplePage.fullName,

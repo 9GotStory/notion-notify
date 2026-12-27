@@ -186,8 +186,12 @@ function findLeaveByRequestId_(leaveDatabaseId, requestId) {
 
 // ---------- การ์ดขออนุมัติ (Flex) ----------
 
-/** สร้างการ์ดขออนุมัติจากข้อมูลหน้า Notion ล้วนๆ — ใช้ได้ทั้งขั้นหัวหน้าและขั้นส่งต่อ ผอ. */
-function buildLeaveApprovalBubble_(leavePage) {
+/**
+ * สร้างการ์ดขออนุมัติจากข้อมูลหน้า Notion ล้วนๆ — ใช้ได้ทั้งขั้นหัวหน้าและขั้นส่งต่อ ผอ.
+ * แสดงเหตุผลการลา จึงส่งได้เฉพาะแชทส่วนตัว — เข้ากลุ่มให้ใช้ leaveGroupApprovalMessage_
+ * @param {string} [reasonText] ข้อความช่องเหตุผล (ว่าง = ไม่มีบรรทัดนี้)
+ */
+function buildLeaveApprovalBubble_(leavePage, reasonText = leavePage.reason || '—') {
   const dateLabel = leaveDateLabel_(leavePage.start, leavePage.end);
   const quotaDays = leaveQuotaDays_(leavePage);
   const fields = [
@@ -198,7 +202,7 @@ function buildLeaveApprovalBubble_(leavePage) {
     { label: 'วันทำการ', value: workDaysLabel_(leavePage.workDays) },
     { label: 'วันใช้สิทธิ์', value: usesCalendarDayQuota_(leavePage.leaveType)
       ? quotaDaysLabel_(leavePage.leaveType, quotaDays) : '' },
-    { label: 'เหตุผล', value: leavePage.reason || '—' },
+    { label: 'เหตุผล', value: reasonText },
     { label: 'ผู้ปฏิบัติงานแทน', value: leavePage.substitute ? leavePage.substitute.name : '' },
     { label: 'ตรวจสอบสิทธิ์', value: leavePage.systemNote || '' },
   ].filter(f => f.value);
@@ -213,7 +217,7 @@ function buildLeaveApprovalBubble_(leavePage) {
     ],
   }));
 
-  const postbackData = action => JSON.stringify({ t: 'leave', a: action, p: leavePage.pageId });
+  const postbackData = action => signedLeavePostbackData_(action, leavePage);
 
   return {
     type: 'bubble',
@@ -267,15 +271,31 @@ function groupLeaveSystemNote_(systemNote) {
     .join('\n').trim();
 }
 
-function buildLeaveGroupApprovalBubble_(leavePage) {
+const GROUP_LEAVE_REASON_TEXT = 'ไม่แสดงในกลุ่ม';
+
+/** การ์ดสำหรับกลุ่ม — ซ่อนเหตุผลการลาเสมอ เพราะอาจเป็นข้อมูลสุขภาพและทุกคนในกลุ่มเห็น */
+function buildLeaveGroupApprovalBubble_(leavePage, reasonText = GROUP_LEAVE_REASON_TEXT) {
   return buildLeaveApprovalBubble_(Object.assign({}, leavePage, {
     systemNote: groupLeaveSystemNote_(leavePage && leavePage.systemNote),
-  }));
+  }), reasonText);
 }
 
-/** การ์ด "แจ้งลา" สำหรับโหมดปิดการอนุมัติ — เหมือนการ์ดขออนุมัติแต่ไม่มีปุ่ม (เป็นการแจ้งเพื่อทราบ) */
+/** ห่อการ์ดขออนุมัติเป็น flex message — LINE ไม่รับ bubble เปล่าๆ ใน messages */
+function leaveApprovalMessage_(leavePage, bubble) {
+  return {
+    type: 'flex',
+    altText: 'คำขออนุมัติการลา: ' + leavePage.fullName,
+    contents: bubble || buildLeaveApprovalBubble_(leavePage),
+  };
+}
+
+function leaveGroupApprovalMessage_(leavePage) {
+  return leaveApprovalMessage_(leavePage, buildLeaveGroupApprovalBubble_(leavePage));
+}
+
+/** การ์ด "แจ้งลา" สำหรับโหมดปิดการอนุมัติ — เหมือนการ์ดขออนุมัติของกลุ่มแต่ไม่มีปุ่มและไม่มีช่องเหตุผล (เป็นการแจ้งเพื่อทราบ) */
 function buildLeaveNoticeBubble_(leavePage) {
-  const bubble = buildLeaveGroupApprovalBubble_(leavePage);
+  const bubble = buildLeaveGroupApprovalBubble_(leavePage, '');
   bubble.header.contents[0].text = 'แจ้งการลา';
   bubble.footer = {
     type: 'box',
@@ -289,6 +309,25 @@ function buildLeaveNoticeBubble_(leavePage) {
 }
 
 // ---------- ส่งข้อความ LINE ----------
+
+/** ตอบกลับด้วย replyToken ของ event — ไปถึงเฉพาะแชทที่เกิด event จริง จึงใช้ตอบก่อนยืนยันตัวผู้กดได้ */
+function replyLineMessage_(replyToken, messageObj) {
+  const token = PropertiesService.getScriptProperties().getProperty('LINE_CHANNEL_ACCESS_TOKEN');
+  if (!token || !replyToken) return false;
+  try {
+    const response = UrlFetchApp.fetch('https://api.line.me/v2/bot/message/reply', {
+      method: 'post',
+      contentType: 'application/json',
+      headers: { Authorization: 'Bearer ' + token },
+      payload: JSON.stringify({ replyToken: String(replyToken), messages: [messageObj] }),
+      muteHttpExceptions: true,
+    });
+    return response.getResponseCode() < 300;
+  } catch (err) {
+    console.warn('ตอบกลับ LINE ไม่สำเร็จ: ' + err);
+    return false;
+  }
+}
 
 function sendLineMulticast_(userIds, messageObj) {
   const token = PropertiesService.getScriptProperties().getProperty('LINE_CHANNEL_ACCESS_TOKEN');
@@ -307,7 +346,7 @@ function sendLineMulticast_(userIds, messageObj) {
 
 /**
  * push การ์ดขออนุมัติหาผู้อนุมัติรายคน — ถ้าพัง (ยังไม่แอดบอท/บล็อก) ให้ fallback เข้ากลุ่มหลัก
- * (ใช้กับการ์ดขออนุมัติเท่านั้น เพราะเป็นข้อมูลที่หน่วยงานเห็นได้อยู่แล้วผ่านข้อความเช้า)
+ * (ใช้กับการ์ดขออนุมัติเท่านั้น โดยการ์ดกลุ่มซ่อนเหตุผลการลาไว้)
  */
 function pushApproverCardWithFallback_(userIds, messageObj, leavePage) {
   try {
@@ -317,7 +356,7 @@ function pushApproverCardWithFallback_(userIds, messageObj, leavePage) {
   } catch (err) {
     logResult_(new Date(), 'leave-push-fallback',
       'push หาผู้อนุมัติไม่สำเร็จ (อาจยังไม่แอดบอท) ส่งเข้ากลุ่มหลักแทน: ' + err);
-    sendLineMessage_(getSettings_().line_group_id, buildLeaveGroupApprovalBubble_(leavePage));
+    sendLineMessage_(getSettings_().line_group_id, leaveGroupApprovalMessage_(leavePage));
     return false;
   }
 }
@@ -423,9 +462,8 @@ function sendStoredLeaveNotification_(leavePage, settings) {
       leavePage.status === LEAVE_STATUS.pendingChiefOffice) {
     const userIds = leavePage.currentApprover && leavePage.currentApprover.userIds
       ? leavePage.currentApprover.userIds.filter(Boolean) : [];
-    const card = buildLeaveApprovalBubble_(leavePage);
-    if (userIds.length) pushApproverCardWithFallback_(userIds, card, leavePage);
-    else sendLineMessage_(settings.line_group_id, buildLeaveGroupApprovalBubble_(leavePage));
+    if (userIds.length) pushApproverCardWithFallback_(userIds, leaveApprovalMessage_(leavePage), leavePage);
+    else sendLineMessage_(settings.line_group_id, leaveGroupApprovalMessage_(leavePage));
   }
   return LEAVE_NOTIFICATION_STATE.sent;
 }
@@ -478,6 +516,36 @@ function retryFailedLeaveNotifications_(settings) {
   return result;
 }
 
+/**
+ * ส่งการ์ดใหม่ให้ใบที่รออนุมัติทุกใบ (เช่น หลังเปลี่ยนกุญแจเซ็นปุ่ม ซึ่งทำให้การ์ดเดิมกดไม่ได้)
+ * ใบที่ไม่มีผู้อนุมัติซึ่งยังใช้งานอยู่จะไม่ส่ง แต่คืนรายการให้ผู้ดูแลเปลี่ยนผู้อนุมัติ
+ */
+function resendPendingLeaveCards_(settings) {
+  const roster = readStaffRoster_();
+  const result = { sent: 0, failed: 0, needsReassign: [] };
+  queryPendingLeaves_(settings.leave_database_id).forEach(leavePage => {
+    const userIds = (leavePage.currentApprover && leavePage.currentApprover.userIds) || [];
+    if (!userIds.some(userId => findStaffByUserId_(roster, userId))) {
+      result.needsReassign.push(leavePage.fullName + ' ' + leaveDateLabel_(leavePage.start, leavePage.end));
+      return;
+    }
+    try {
+      const outcome = sendStoredLeaveNotification_(leavePage, settings);
+      updateLeavePage_(leavePage.pageId, {
+        [PROPS_LEAVE.notificationState]: { select: { name: outcome } },
+      });
+      clearLeaveNotificationFailure_(leavePage.pageId);
+      result.sent++;
+    } catch (err) {
+      result.failed++;
+      logResult_(new Date(), 'error', 'ส่งการ์ดอนุมัติใหม่ไม่สำเร็จ ใบลา ' + leavePage.fullName + ': ' + err);
+    }
+  });
+  logResult_(new Date(), 'leave', 'ส่งการ์ดอนุมัติใหม่: สำเร็จ ' + result.sent + ' ใบ ไม่สำเร็จ ' + result.failed +
+    ' ใบ ต้องเปลี่ยนผู้อนุมัติ ' + result.needsReassign.length + ' ใบ');
+  return result;
+}
+
 // ---------- รับปุ่มอนุมัติจาก webhook (เรียกจาก doPost ใน Webhook.gs) ----------
 
 function formatAuditLine_(approverStaff, actionLabel) {
@@ -487,15 +555,34 @@ function formatAuditLine_(approverStaff, actionLabel) {
   return stamp + ' ' + who + ' ' + actionLabel;
 }
 
+function parseLeavePostbackData_(raw) {
+  try {
+    const data = JSON.parse(raw || '{}');
+    return data && data.t === 'leave' ? data : null;
+  } catch (err) {
+    return null; // ปุ่มอื่นที่ไม่ใช่ของระบบลา
+  }
+}
+
 function handleLeavePostback_(event, webhookEventId) {
+  const data = parseLeavePostbackData_((event.postback || {}).data);
+  if (!data) return;
+  // ด่านแรก ก่อน lock/อ่าน Notion/เขียนชีต/push: ปุ่มต้องมาจากการ์ดที่ระบบออกเอง
+  if (!isAuthenticLeavePostback_(data)) {
+    console.warn('ปฏิเสธปุ่มใบลาที่ลายเซ็นไม่ถูกต้อง (การ์ดรุ่นเก่าหรือข้อมูลถูกแก้ไข)');
+    replyLineMessage_(event.replyToken, {
+      type: 'text',
+      text: 'การ์ดนี้ใช้ไม่ได้แล้ว กรุณาใช้การ์ดล่าสุดของใบลานี้ หรือติดต่อผู้ดูแลให้ส่งการ์ดใหม่',
+    });
+    return;
+  }
+
   // lock ตัวเดียวกับ apiCancelLeave_/apiUpdateLeave_ กัน "ผู้อนุมัติกดปุ่ม" แข่งกับ
   // "ผู้ยื่นยกเลิก/แก้ไข" พร้อมกันจนสถานะเพี้ยน — ได้ lock ไม่ทันให้ return เลย (ยังไม่ mark dedup
   // เพื่อให้ webhook retry รอบถัดไปของ LINE มีโอกาสได้ lock; ผู้กดก็กดซ้ำเองได้)
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(10000)) throw new Error('ระบบกำลังประมวลผลใบลาอื่นอยู่');
   try {
-    const data = JSON.parse(event.postback.data || '{}');
-    if (data.t !== 'leave') return;
     if (data.a !== 'approve' && data.a !== 'reject') {
       throw new Error('คำสั่งอนุมัติใบลาไม่ถูกต้อง');
     }
@@ -525,7 +612,25 @@ function handleLeavePostback_(event, webhookEventId) {
       logResult_(new Date(), 'leave-approve', 'ผู้ไม่มีสิทธิ์กดปุ่มใบลา ' + leavePage.fullName + ': ' + tapperUserId);
       return;
     }
+    // เคยเป็นผู้อนุมัติของใบนี้ แต่ปัจจุบันต้องยังเป็นบุคลากรที่ใช้งานอยู่และผูกบัญชีที่อนุมัติแล้วด้วย
     const tapper = findStaffByUserId_(roster, tapperUserId);
+    if (!tapper) {
+      pushPrivateMessage_(tapperUserId, {
+        type: 'text',
+        text: 'บัญชีของคุณไม่ได้อยู่ในสถานะที่อนุมัติใบลาได้ กรุณาติดต่อผู้ดูแลให้เปลี่ยนผู้อนุมัติของใบนี้',
+      });
+      logResult_(new Date(), 'leave-approve', 'ผู้อนุมัติของใบลา ' + leavePage.fullName +
+        ' ไม่อยู่ในทำเนียบที่ใช้งาน ต้องเปลี่ยนผู้อนุมัติ: ' + tapperUserId);
+      return;
+    }
+    // การ์ดจริงแต่ออกก่อนใบถูกแก้ไข/เปลี่ยนผู้อนุมัติ — ข้อมูลที่ผู้กดเห็นอาจไม่ตรงกับใบปัจจุบัน
+    if (!secureEqual_(data.n, leaveAssignmentRef_(leavePage.currentApprover))) {
+      pushPrivateMessage_(tapperUserId, {
+        type: 'text',
+        text: 'ใบลานี้มีการแก้ไขหรือมอบหมายใหม่แล้ว กรุณาใช้การ์ดล่าสุด',
+      });
+      return;
+    }
 
     const isApprove = data.a === 'approve';
     const actionLabel = isApprove ? 'อนุมัติ' : 'ไม่อนุมัติ';
@@ -567,28 +672,28 @@ function handleLeavePostback_(event, webhookEventId) {
           return;
         }
 
-        updateLeavePage_(leavePage.pageId, {
+        // ใช้ข้อมูลหลังบันทึกสร้างการ์ด เพราะลายเซ็นปุ่มผูกกับผู้อนุมัติชุดใหม่
+        const forwardedPage = parseLeavePage_(updateLeavePage_(leavePage.pageId, {
           [PROPS_LEAVE.status]: { select: { name: LEAVE_STATUS.pendingChiefOffice } },
           [PROPS_LEAVE.currentApprover]: richTextValue_(serializeApproverInfo_('second', nextTargets,
             null, null, false)),
           [PROPS_LEAVE.audit]: richTextValue_(auditText),
           [PROPS_LEAVE.notificationState]: { select: { name: LEAVE_NOTIFICATION_STATE.pending } },
-        });
+        }));
         // บันทึก dedup หลัง mutation สำเร็จ สถานะใบลา + lock เป็นตัวกันซ้ำระหว่างทำงาน
         if (webhookEventId) claimSecurityEventOnce_(
           'line-webhook', webhookEventId, 30 * 24 * 60 * 60 * 1000);
         appendAuditEvent_(webhookEventId, tapperUserId, 'leave.approve.first', leavePage.pageId,
           leavePage.status, LEAVE_STATUS.pendingChiefOffice);
 
-        const secondCard = buildLeaveApprovalBubble_(
-          Object.assign({}, leavePage, { status: LEAVE_STATUS.pendingChiefOffice }));
         let notificationFailed = false;
         try {
           if (second.length) {
-            pushApproverCardWithFallback_(second.map(s => s.lineUserId), secondCard, leavePage);
+            pushApproverCardWithFallback_(second.map(s => s.lineUserId),
+              leaveApprovalMessage_(forwardedPage), forwardedPage);
           } else {
             // ไม่มี หัวหน้า สสอ. ที่ลงทะเบียน — การ์ดเข้ากลุ่มหลักให้ผู้อนุมัติรายอื่นที่กำหนดไว้กดแทน
-            sendLineMessage_(settings.line_group_id, buildLeaveGroupApprovalBubble_(leavePage));
+            sendLineMessage_(settings.line_group_id, leaveGroupApprovalMessage_(forwardedPage));
           }
         } catch (err) {
           notificationFailed = true;

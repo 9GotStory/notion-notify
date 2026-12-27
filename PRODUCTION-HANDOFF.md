@@ -2,7 +2,7 @@
 
 เอกสารนี้เป็นจุดเริ่มต้นของเจ้าของระบบ, HR, ผู้ดูแล และทีมเทคนิคก่อนเปิดใช้งานจริง ใช้เป็น checklist และ decision record ได้ แต่ไม่แทนเอกสารอนุมัติภายในองค์กร
 
-สถานะปัจจุบัน: เจ้าของระบบเลือก direct mode สำหรับหน้าเว็บและยอมรับความเสี่ยงตามขอบเขตที่กำหนด โค้ดมี allowlist Staff + ผู้ดูแลอนุมัติการผูก LINE แล้ว และ LINE webhook ปฏิเสธ unsigned request โดยค่าเริ่มต้น แต่ยังต้อง preload/รับรองทำเนียบจริง, เลือก gateway หรืออนุมัติข้อยกเว้น unsigned ชั่วคราว, ตรวจ shared admin token, นโยบายวันลา, backup และการติดตาม Apps Script ก่อน production
+สถานะปัจจุบัน: เจ้าของระบบเลือก direct mode สำหรับหน้าเว็บและยอมรับความเสี่ยงตามขอบเขตที่กำหนด โค้ดมี allowlist Staff + ผู้ดูแลอนุมัติการผูก LINE แล้ว และ LINE webhook ปฏิเสธ unsigned request โดยค่าเริ่มต้น แต่ยังต้อง preload/รับรองทำเนียบจริง, อนุมัติความเสี่ยงของ unsigned webhook, ตรวจ shared admin token, นโยบายวันลา, backup และการติดตาม Apps Script ก่อน production
 
 ## 1. วิธีใช้เอกสารนี้
 
@@ -11,7 +11,7 @@
 3. ปิด Gate 1–4 โดยแต่ละ gate ต้องมีผลทดสอบและหลักฐาน ไม่ใช่เพียงระบุว่า “ทำแล้ว”
 4. ทำ rehearsal ใน environment ทดสอบก่อน cutover จริง
 5. ประชุม Go/No-Go และลงชื่อผู้ตัดสินใจ
-6. deploy direct mode ตาม [SETUP.md](SETUP.md); [SECURITY-DEPLOYMENT.md](SECURITY-DEPLOYMENT.md) ใช้เมื่อเลือกเพิ่ม gateway ในอนาคต
+6. deploy direct mode ตาม [SETUP.md](SETUP.md)
 7. เฝ้าระวัง 72 ชั่วโมงแรกและส่งมอบงานประจำตาม [USER-ADMIN-GUIDE.md](USER-ADMIN-GUIDE.md)
 
 สัญลักษณ์สถานะที่แนะนำ: `ยังไม่เริ่ม`, `กำลังทำ`, `รอตัดสินใจ`, `รอหลักฐาน`, `ผ่าน`, `ยอมรับความเสี่ยง`, `ไม่ผ่าน`
@@ -51,7 +51,6 @@
 ```bash
 node scripts/check-syntax.js
 node scripts/test-apps-script.js
-cd gateway && npm test
 ```
 
 6. ตรวจ `git diff --check` และ secret scan ขององค์กร
@@ -114,7 +113,7 @@ cd gateway && npm test
 
 ## 5. Gate 2 — ตัวตนผู้ดูแล
 
-สถานะปัจจุบัน: หน้า Admin ใช้ shared `ADMIN_TOKEN` ใน `sessionStorage` และส่ง token ไป Apps Script ผ่าน query string ตาม direct mode ที่เจ้าของระบบยอมรับ audit ยังไม่สามารถแยกชื่อผู้ดูแลแต่ละคนได้
+สถานะปัจจุบัน: หน้า Admin รับทั้ง LINE login ของผู้ที่อยู่ใน `admin_staff` และ shared `ADMIN_TOKEN` ใน `sessionStorage` โดยส่งไป Apps Script ใน body ของ POST ตาม direct mode ที่เจ้าของระบบยอมรับ audit แยกชื่อผู้ดูแลได้เฉพาะผู้ที่ล็อกอินด้วย LINE
 
 เจ้าของการตัดสินใจ: เจ้าของระบบความปลอดภัย/ทีม identity
 
@@ -125,8 +124,8 @@ cd gateway && npm test
 1. บังคับ MFA ตามนโยบายองค์กร
 2. อนุญาตเฉพาะกลุ่ม admin ที่กำหนด
 3. ลบ identity header ที่ client ส่งมาเอง แล้ว inject identity จาก session ที่ proxy ตรวจแล้วเท่านั้น
-4. ส่งรหัสผู้ใช้/อีเมลที่จำเป็นไปยัง gateway ผ่านช่องทางที่เชื่อถือได้
-5. gateway ใส่ actor identity ใน signed envelope และ Apps Script บันทึกลง AuditLog
+4. ส่งรหัสผู้ใช้/อีเมลที่จำเป็นไปยัง backend ผ่านช่องทางที่เชื่อถือได้
+5. backend ตรวจ actor identity แล้วบันทึกลง AuditLog
 6. แยก role อย่างน้อย read-only, HR policy editor, staff/approver admin และ system admin หากจำนวนผู้ดูแลมากกว่ากลุ่มเล็ก
 7. ปิดหรือจำกัด shared token หลัง migration
 
@@ -214,9 +213,9 @@ HR ควรสร้างหนึ่งแถวต่อ:
 
 ### 7.1 Direct-mode controls
 
-1. บันทึกว่า browser direct mode ไม่มี CORS allowlist/WAF/rate limit เท่า gateway; LINE webhook ต้องใช้ gateway เพื่อตรวจ raw `X-Line-Signature` หรือมีเอกสารอนุมัติ `ALLOW_UNSIGNED_LINE_WEBHOOK=TRUE` แบบมีวันสิ้นสุด
-2. ตั้ง `ALLOW_LEGACY_DIRECT=TRUE` เฉพาะ Apps Script deployments ที่ใช้งานจริง
-3. ใช้ `ADMIN_TOKEN` แบบสุ่มอย่างน้อย 32 ตัวอักษร เก็บใน Script Properties และหมุนตามรอบ
+1. บันทึกว่า browser direct mode ไม่มี CORS allowlist/WAF/rate limit และ LINE webhook ตรวจ `X-Line-Signature` ไม่ได้ จึงต้องมีเอกสารอนุมัติ `ALLOW_UNSIGNED_LINE_WEBHOOK=TRUE` พร้อมวันทบทวน
+2. ตั้ง `ALLOW_UNSIGNED_LINE_WEBHOOK=TRUE` เฉพาะโปรเจกต์หลักที่ใช้งานจริง
+3. ใช้ `ADMIN_TOKEN` แบบสุ่มอย่างน้อย 32 ตัวอักษร เก็บใน Script Properties และหมุนตามรอบ ระบบตรวจได้แค่ความยาว ผู้ตั้งต้องใช้ค่าสุ่มจริง ไม่ใช่ข้อความที่เดาได้
 4. เก็บ Apps Script URLs ใน GitHub Environment ไม่ commit ลง repository หรือเอกสารสาธารณะ
 5. ตรวจ Apps Script quota, Executions, Logs, `SecurityEvents` และ `AuditLog` ตามรอบที่กำหนด
 6. จำกัดผู้เข้าถึง GitHub Environment, Apps Script projects, Google Sheet และ Notion integrations
@@ -228,10 +227,14 @@ HR ควรสร้างหนึ่งแถวต่อ:
 เปิด structured log และสร้าง alert อย่างน้อยสำหรับ:
 
 - Apps Script execution error หรือ timeout เพิ่มผิดปกติ
-- คำขอ `UNAUTHORIZED` หรือ `GATEWAY_REQUIRED` เพิ่มผิดปกติ
+- คำขอ `UNAUTHORIZED` เพิ่มผิดปกติ (การเข้าหน้า Admin มี alert ในตัวแล้ว ดูด้านล่าง)
 - notification เข้าสถานะ `ต้องตรวจสอบ`
 - Apps Script quota/execution failure
 - trigger หายหรือเวลาส่งครั้งถัดไปไม่พร้อม
+
+**Audit ของหน้า Admin**: ทุกคำสั่งที่แก้ข้อมูลบันทึกลงชีต `AuditLog` พร้อมผู้ทำและค่าก่อน/หลัง ผู้ที่ล็อกอินด้วย LINE ถูกบันทึกเป็น userId และชื่อ ส่วนรหัสกลาง `ADMIN_TOKEN` บันทึกได้แค่ `admin` จึงควรให้ผู้ดูแลใช้ LINE เป็นหลัก และเก็บรหัสกลางไว้เฉพาะกรณีฉุกเฉิน
+
+**การเข้าหน้า Admin ที่ไม่ผ่าน**: บันทึกเป็น `admin.login.failed` ในครั้งแรก และ `admin.login.alert` ในครั้งที่ 5, 50, 500... ของช่วงที่ผิดต่อเนื่อง (ห่างกันไม่เกิน 10 นาที) โดยไม่เก็บรหัสที่พิมพ์ trigger รายชั่วโมงของโปรเจกต์หลักจะแจ้งผู้ที่อยู่ใน `admin_staff` ทาง LINE ถ้า `admin_staff` ว่างจะมีแค่ข้อความในชีต `Logs`
 
 ทดสอบ alert ทุกช่องทางและบันทึกว่าใครเป็น primary/backup on-call รวมเวลาที่คาดว่าจะตอบสนอง
 
@@ -249,6 +252,8 @@ HR ควรสร้างหนึ่งแถวต่อ:
 สร้างทะเบียนที่มีชื่อ secret, owner, storage, วันที่หมุนล่าสุด/ถัดไป และระบบที่ได้รับผลกระทบ โดยไม่เก็บค่าจริง การหมุน `ADMIN_TOKEN` หรือ LINE/Notion token ต้องมี maintenance window และ smoke test หลังเปลี่ยน
 
 หมุนทันทีเมื่อสงสัยว่ารั่ว, ผู้ดูแลพ้นหน้าที่, vault policy เปลี่ยน หรือ log แสดงการใช้งานผิดปกติ
+
+หมุน `LEAVE_POSTBACK_SECRET` โดยลบ property นี้ในโปรเจกต์หลัก (ระบบสร้างค่าใหม่เอง) การ์ดอนุมัติเดิมทุกใบจะใช้ไม่ได้ จึงต้องกดเมนู **ส่งการ์ดอนุมัติใหม่ให้ใบที่ค้าง** ต่อทันที
 
 ### 7.5 Incident และ rollback
 
@@ -283,11 +288,11 @@ HR ควรสร้างหนึ่งแถวต่อ:
 1. ผู้ใช้ใหม่ผ่าน identity/approval control
 2. ยื่นใบปกติ, ครึ่งวัน, วันหยุด, ช่วงไม่มีวันทำการ, วันปฏิทิน และข้ามปี
 3. กดส่งซ้ำด้วย Request ID เดิม ต้องมีใบเดียว
-4. ผู้อนุมัติถูกคนกดได้ ผู้ใช้อื่นกดไม่ได้
+4. ผู้อนุมัติถูกคนกดได้ ผู้ใช้อื่นกดไม่ได้ การ์ดที่ออกก่อนแก้ไขใบกดไม่ได้ และผู้อนุมัติที่เป็น `INACTIVE` หรือไม่ `APPROVED` กดไม่ได้
 5. แก้ไขและยกเลิกแข่งกับการอนุมัติ ต้องไม่เกิดสถานะหรือยอดซ้ำ
 6. เปลี่ยน quota/ประเภทบุคลากรพร้อมกันสองหน้า ต้องมีหน้าหนึ่งได้รับ conflict ไม่เขียนทับเงียบๆ
 7. LINE ส่งไม่สำเร็จ ต้องเข้า retry และ dead-letter ตามจำนวนครั้ง
-8. ทดสอบ admin token ผิด, `ALLOW_LEGACY_DIRECT` หาย, URL deployment ผิด และคำขอซ้ำ
+8. ทดสอบ admin token ผิด (ผิด 5 ครั้งติดกันต้องมีข้อความ LINE ถึงผู้ดูแลภายใน 1 ชั่วโมง), `ALLOW_UNSIGNED_LINE_WEBHOOK` หาย, URL deployment ผิด และคำขอซ้ำ
 9. ทดสอบ backup/restore และ rollback deployment
 10. ให้ผู้ใช้ ผู้อนุมัติ HR และ admin ลงชื่อว่า workflow/ข้อความภาษาไทยเข้าใจได้
 
@@ -297,16 +302,14 @@ HR ควรสร้างหนึ่งแถวต่อ:
 
 1. ประกาศ maintenance window และยืนยันผู้ rollback
 2. สำรองข้อมูลและบันทึก deployment versions ปัจจุบัน
-3. ตั้ง `ALLOW_LEGACY_DIRECT=TRUE` ใน Apps Script ทั้งสองโปรเจกต์
+3. ตั้ง `ALLOW_UNSIGNED_LINE_WEBHOOK=TRUE` ใน Apps Script หลัก และบันทึกผู้อนุมัติความเสี่ยง
 4. deploy Apps Script หลักและ webapp เป็น version ใหม่บน deployment เดิม
 5. ยืนยัน GitHub Environment `liff` มี `LIFF_ID`, `API_URL` และ `ADMIN_API_URL`
-6. ชี้ LINE Webhook URL ไป gateway และกด Verify; หากได้รับอนุมัติข้อยกเว้น unsigned ชั่วคราว ให้ตั้ง `ALLOW_UNSIGNED_LINE_WEBHOOK=TRUE` ก่อนชี้ไป `/exec` และบันทึกวันยกเลิก
+6. ชี้ LINE Webhook URL ไป `/exec` ของ Apps Script หลัก แล้วกด Verify
 7. เปิดและรัน workflow `Deploy web pages`
-8. ทดสอบ LIFF, ตาราง, Admin, รายงาน และ LINE webhook ผ่าน transport ที่อนุมัติ รวมทั้งยืนยันว่า unsigned webhook ถูกปฏิเสธเมื่อไม่ได้เปิดข้อยกเว้น
+8. ทดสอบ LIFF, ตาราง, Admin, รายงาน และ LINE webhook รวมทั้งยืนยันว่า webhook ถูกปฏิเสธเมื่อไม่ได้ตั้งค่าในข้อ 3 และกดเมนู **ส่งการ์ดอนุมัติใหม่ให้ใบที่ค้าง** หากมีใบรออนุมัติจากรุ่นก่อน
 9. หลังเปลี่ยน `notify_time` ให้กดเมนูติดตั้ง/อัปเดต trigger ใน Google Sheet
 10. บันทึกเวลา, commit, deployment versions, ผู้ดำเนินการ, ผลทดสอบ และความเสี่ยง direct mode ที่ยอมรับ
-
-หากเลือกเพิ่ม gateway ในอนาคต ให้ใช้ลำดับ cutover ใน [SECURITY-DEPLOYMENT.md](SECURITY-DEPLOYMENT.md)
 
 ## 10. Go/No-Go checklist
 
@@ -317,7 +320,7 @@ HR ควรสร้างหนึ่งแถวต่อ:
 | Gate 2 identity ผู้ดูแลผ่าน |  |  |  |  |
 | Gate 3 HR policy ผ่าน |  |  |  |  |
 | Gate 4 operations ผ่าน |  |  |  |  |
-| Direct mode risk acceptance บันทึกแล้ว | ยอมรับความเสี่ยง | เจ้าของระบบ | ไม่มี gateway; จำกัดขอบเขตข้อมูล/ผู้ใช้ |  |
+| Direct mode risk acceptance บันทึกแล้ว | ยอมรับความเสี่ยง | เจ้าของระบบ | จำกัดขอบเขตข้อมูล/ผู้ใช้ |  |
 | Rehearsal และ rollback ผ่าน |  |  |  |  |
 | Privacy/security review อนุมัติ |  |  |  |  |
 | User/admin documentation อัปเดต |  |  |  |  |
@@ -358,7 +361,6 @@ Production URL (ไม่รวม secret/query):
 Commit SHA:
 Apps Script main version:
 Apps Script admin version:
-Gateway image digest/version:
 วันที่และเวลา cutover:
 ผู้ดำเนินการ:
 ผู้อนุมัติ Go:

@@ -2,11 +2,10 @@
  * จุดเข้าเดียวของ deployment นี้ รับ 2 อย่าง (แยกเส้นทางด้วยโครงสร้าง body):
  * 1. Webhook จาก LINE — เดิมใช้แค่จับ Group ID ตอนติดตั้ง ตอนนี้เพิ่มรองรับปุ่มอนุมัติใบลา (postback)
  *    ดังนั้น deployment นี้ต้องค้างไว้ถาวรแล้ว (ไม่ใช่จับ Group ID แล้วปิดตามคำแนะนำเดิม)
- * 2. API จากหน้าเว็บโดยตรงเมื่อเปิด ALLOW_LEGACY_DIRECT=TRUE
- *    (หรือ signed envelope จาก security gateway หากย้ายสถาปัตยกรรมในอนาคต)
+ * 2. API จากหน้าเว็บโดยตรง (LIFF, ตารางงาน และหน้าผู้ดูแล) — POST เท่านั้น
  *
- * ข้อจำกัดของ direct mode: Apps Script อ่าน X-Line-Signature ไม่ได้ จึงปฏิเสธ LINE webhook ตรง
- * โดยค่าเริ่มต้น ต้องผ่าน signed gateway หรือเปิด ALLOW_UNSIGNED_LINE_WEBHOOK=TRUE แยกอย่างชัดเจน:
+ * ข้อจำกัด: Apps Script อ่าน X-Line-Signature ไม่ได้ จึงปฏิเสธ LINE webhook โดยค่าเริ่มต้น
+ * ต้องเปิด ALLOW_UNSIGNED_LINE_WEBHOOK=TRUE อย่างชัดเจนจึงจะใช้ปุ่มอนุมัติและจับคู่กลุ่มได้:
  *   - ทุก apiAction ต้องแนบ LINE access token ที่ระบบตรวจกับ api.line.me จริง (verifyLineToken_ ใน LeaveApi.gs)
  *   - ปุ่มอนุมัติตรวจว่า userId ของผู้กดตรงกับ "ผู้อนุมัติปัจจุบัน" ที่เก็บในหน้า Notion ของใบลานั้น
  *     (ผู้ปลอมต้องรูทั้ง pageId และ userId ของผู้อนุมัติจริงจึงจะผ่านได้)
@@ -16,27 +15,19 @@
  * วิธีติดตั้ง (ครั้งแรก/จับ Group ID):
  * 1. Deploy > New deployment > เลือกประเภท "Web app"
  *    - Execute as: Me, Who has access: Anyone → กด Deploy แล้วคัดลอก Web app URL
- * 2. แนะนำวาง URL gateway ที่ตรวจ X-Line-Signature ใน LINE Developers Console
+ * 2. ตั้ง ALLOW_UNSIGNED_LINE_WEBHOOK=TRUE แล้ววาง Web app URL ใน LINE Developers Console
  *    เปิด "Use webhook" และ "Allow bot to join group chats"
  * 3. สร้างรหัสจับคู่จากเมนูใน Sheet แล้วส่ง "เชื่อมกลุ่ม <รหัส>" ในกลุ่มเป้าหมายภายใน 10 นาที
  * 4. หลังจากนั้นปล่อย deployment นี้ค้างไว้ถาวร (LINE, LIFF และตารางงานใช้ URL เดียวกันนี้)
  *    ถ้าแก้โค้ดให้ Deploy > Manage deployments > Edit > New version เสมอ (URL ไม่เปลี่ยน)
  */
 
-// Direct GET เปิดได้เมื่อเจ้าของระบบตั้ง ALLOW_LEGACY_DIRECT=TRUE อย่างชัดเจน
 function doGet(e) {
   const params = (e && e.parameter) || {};
   if (params.apiAction) {
-    if (gatewayRequired_()) {
-      return jsonOutput_({ ok: false, code: 'GATEWAY_REQUIRED', error: 'คำขอนี้ต้องส่งผ่าน security gateway ด้วย POST' });
-    }
-    const result = handleApiRequest_(params); // รูปทรงเดียวกับ body ของ POST จึงใช้ router เดิมได้เลย
-    if (params.callback && /^[A-Za-z0-9_.]{1,64}$/.test(params.callback)) {
-      return ContentService
-        .createTextOutput(params.callback + '(' + JSON.stringify(result) + ');')
-        .setMimeType(ContentService.MimeType.JAVASCRIPT);
-    }
-    return jsonOutput_(result);
+    // API รับเฉพาะ POST: ข้อมูลรับรองใน URL ค้างในประวัติเบราว์เซอร์และ log ได้
+    return jsonOutput_({ ok: false, code: 'METHOD_NOT_ALLOWED',
+      error: 'หน้านี้เป็นรุ่นเก่า กรุณาปิดแล้วเปิดใหม่อีกครั้ง' });
   }
   // คนเปิด URL นี้ด้วย browser เอง (ไม่ได้ส่ง apiAction) — อธิบายว่า endpoint นี้คืออะไร
   return HtmlService.createHtmlOutput(
@@ -54,26 +45,16 @@ function doGet(e) {
 function doPost(e) {
   let requestKind = 'unknown';
   try {
-    const rawBody = JSON.parse(e.postData.contents);
-    if (rawBody && Array.isArray(rawBody.events)) requestKind = 'line';
-    const viaGateway = !!rawBody.gatewayEnvelope;
-    const body = unwrapGatewayEnvelope_(rawBody);
-    if (body && Array.isArray(body.events) && !viaGateway && !allowUnsignedLineWebhook_()) {
-      throw new Error('LINE webhook ต้องผ่าน security gateway');
-    }
-
-    if (body && body.internalAction === 'reschedule-notification') {
-      if (!viaGateway) throw new Error('คำสั่งภายในต้องผ่าน security gateway');
-      const nextRun = syncNotificationTrigger_(new Date());
-      return jsonOutput_({ ok: true, nextRun: nextRun ? nextRun.toISOString() : null });
-    }
-    if (body && body.internalAction === 'notification-health') {
-      if (!viaGateway) throw new Error('คำสั่งภายในต้องผ่าน security gateway');
-      return jsonOutput_({ ok: true, health: notificationRuntimeHealth_() });
+    const body = JSON.parse(e.postData.contents) || {};
+    if (Array.isArray(body.events)) {
+      requestKind = 'line';
+      if (!allowUnsignedLineWebhook_()) {
+        throw new Error('LINE webhook ถูกปิดอยู่ — ต้องตั้ง ALLOW_UNSIGNED_LINE_WEBHOOK=TRUE ใน Script Properties');
+      }
     }
 
     // API จากหน้า LIFF (สัญญา: มีฟิลด์ apiAction) — ตอบ JSON กลับไปให้ browser
-    if (body && body.apiAction) {
+    if (body.apiAction) {
       requestKind = 'api';
       return jsonOutput_(handleApiRequest_(body));
     }
@@ -97,7 +78,6 @@ function doPost(e) {
   } catch (err) {
     console.error(err);
     if (requestKind === 'line') {
-      // gateway แปลงผลนี้เป็น HTTP 502 เพื่อให้ LINE retry เหตุการณ์ที่ล้มเหลวชั่วคราว
       return jsonOutput_({ status: 'error', code: 'PROCESSING_FAILED' });
     }
     return jsonOutput_({ ok: false, code: 'REQUEST_REJECTED', error: 'คำขอไม่ผ่านการตรวจสอบ' });

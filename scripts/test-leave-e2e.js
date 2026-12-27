@@ -3,6 +3,7 @@
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
+const crypto = require('crypto');
 
 // A fixed Bangkok business date keeps boundary and cancellation assertions deterministic.
 const FIXED_NOW = '2026-08-29T12:00:00+07:00';
@@ -37,10 +38,14 @@ const state = {
   nextPage: 1,
   pages: new Map(),
   messages: [],
+  replies: [],
+  pageReads: 0,
   audits: [],
+  auditRows: [],
+  cache: new Map(),
   logs: [],
   expectedErrors: [],
-  scriptProperties: { ADMIN_TOKEN: 'admin-secret' },
+  scriptProperties: { ADMIN_TOKEN: 'e2e-only-admin-token-0123456789abcdef' },
   settings: {
     leave_database_id: 'leave-db',
     line_group_id: 'group-main',
@@ -95,6 +100,13 @@ const context = vm.createContext({
   Utilities: {
     formatDate,
     getUuid: () => 'assignment-' + String(state.nextPage) + '-' + String(state.audits.length),
+    DigestAlgorithm: { SHA_256: 'SHA_256' },
+    computeDigest: (algorithm, value) => crypto.createHash('sha256').update(String(value), 'utf8').digest(),
+    computeHmacSha256Signature: (value, key) =>
+      crypto.createHmac('sha256', String(key)).update(String(value), 'utf8').digest(),
+    // Apps Script keeps the "=" padding, unlike Node's base64url.
+    base64EncodeWebSafe: value =>
+      Buffer.from(value).toString('base64').replace(/\+/g, '-').replace(/\//g, '_'),
   },
   PropertiesService: {
     getScriptProperties() {
@@ -105,13 +117,23 @@ const context = vm.createContext({
       };
     },
   },
+  CacheService: {
+    getScriptCache: () => ({ get: key => state.cache.get(key) || null, put: (key, value) => state.cache.set(key, value) }),
+  },
   LockService: {
     getScriptLock() { return { tryLock: () => true, releaseLock() {} }; },
+    getDocumentLock() { return { tryLock: () => true, releaseLock() {} }; },
   },
   SpreadsheetApp: {
     getActive() {
       return {
-        getSheetByName() {
+        getSheetByName(name) {
+          if (name === 'AuditLog') {
+            return {
+              getLastRow: () => 2 + state.auditRows.length,
+              getRange: (row, column, count) => ({ getValues: () => state.auditRows.slice(row - 3, row - 3 + count) }),
+            };
+          }
           return {
             getRange(row, column) {
               return {
@@ -121,7 +143,7 @@ const context = vm.createContext({
                   if (!staff) throw new Error('unexpected Staff write row ' + row);
                   [staff.bindingStatus, staff.pendingLineUserId, staff.pendingLineDisplayName,
                     staff.bindingRequestedAt, staff.bindingApprovedBy, staff.bindingApprovedAt,
-                    staff.bindingRequestId] = values[0];
+                    staff.bindingRequestId] = values[0].map(value => (/^=/.test(value) ? '#FORMULA:' + value : String(value).replace(/^'/, '')));
                 },
               };
             },
@@ -166,6 +188,10 @@ vm.runInContext(`
   };
   logResult_ = function(when, kind, message) { __e2e.logs.push({ kind: kind, message: String(message) }); };
   sendLineMessage_ = function(target, message) { __e2e.messages.push({ target: target, message: message }); };
+  replyLineMessage_ = function(replyToken, message) {
+    __e2e.replies.push({ replyToken: replyToken, message: message });
+    return true;
+  };
   sendLineMulticast_ = function(targets, message) {
     targets.forEach(function(target) { __e2e.messages.push({ target: target, message: message }); });
   };
@@ -192,6 +218,7 @@ vm.runInContext(`
     return JSON.parse(JSON.stringify(page));
   };
   getLeavePage_ = function(pageId) {
+    __e2e.pageReads++;
     var page = __e2e.pages.get(String(pageId));
     if (!page) throw new Error('ไม่พบใบลา');
     return JSON.parse(JSON.stringify(page));
@@ -272,8 +299,26 @@ function parsed(pageId) {
   context.__pageId = pageId;
   return call('parseLeavePage_(getLeavePage_(__pageId))');
 }
+/** Button data from the cards the system really sent, newest first; one that userId can see wins. */
+function cardData(userId, pageId, action) {
+  const found = [];
+  state.messages.forEach(item => {
+    if (item.message.type !== 'flex') return;
+    const buttons = ((item.message.contents.footer || {}).contents || []).filter(part => part.action);
+    buttons.forEach(button => {
+      const data = JSON.parse(button.action.data);
+      if (data.p === pageId && data.a === action) found.unshift({ target: item.target, data: button.action.data });
+    });
+  });
+  const card = found.find(item => [userId, 'group-main'].includes(item.target)) || found[0];
+  if (!card) throw new Error('no approval card was delivered for ' + pageId);
+  return card.data;
+}
 function postback(userId, pageId, action, eventId) {
-  context.__event = { source: { userId }, postback: { data: JSON.stringify({ t: 'leave', a: action, p: pageId }) } };
+  return postbackRaw(userId, cardData(userId, pageId, action), eventId);
+}
+function postbackRaw(userId, data, eventId) {
+  context.__event = { source: { userId }, replyToken: 'reply-' + eventId, postback: { data } };
   context.__eventId = eventId;
   return call('handleLeavePostback_(__event, __eventId)');
 }
@@ -292,6 +337,18 @@ test('session distinguishes registered and unregistered users', () => {
   assert(unregistered.ok && !unregistered.registered, 'unregistered session mismatch');
   assert(!unregistered.staffOptions && !unregistered.options.staffOptions,
     'unregistered session exposed the registered staff directory');
+});
+
+test('a LINE display name that looks like a formula is stored as text', () => {
+  const staff = state.roster.find(item => item.employeeId === 'EMP6');
+  const before = Object.assign({}, staff);
+  const profile = state.profiles['token-unknown'];
+  const displayName = profile.displayName;
+  profile.displayName = '=HYPERLINK("https://example.com","x")';
+  const result = api({ apiAction: 'bind', accessToken: 'token-unknown', employeeId: 'EMP6', requestId: requestId(97) });
+  assert(result.ok && staff.pendingLineDisplayName === profile.displayName, 'stored: ' + staff.pendingLineDisplayName);
+  profile.displayName = displayName;
+  Object.assign(staff, before);
 });
 
 test('blank system statuses become PENDING only after a valid bind request', () => {
@@ -638,7 +695,7 @@ test('chief can reassign one pending leave to any registered staff and old card 
 
 test('admin leave actions require the shared token and can adjust actual usage with audit', () => {
   const listDenied = api({ apiAction: 'adminLeaveList', token: 'wrong' });
-  const list = api({ apiAction: 'adminLeaveList', token: 'admin-secret' });
+  const list = api({ apiAction: 'adminLeaveList', token: state.scriptProperties.ADMIN_TOKEN });
   const registeredCount = state.roster.filter(staff =>
     staff.lineUserId && staff.employmentStatus === 'ACTIVE' && staff.bindingStatus === 'APPROVED').length;
   assert(!listDenied.ok && listDenied.code === 'UNAUTHORIZED', 'admin list accepted a bad token');
@@ -647,7 +704,7 @@ test('admin leave actions require the shared token and can adjust actual usage w
   const result = submit('token-other', 65, { start: '2026-09-25', end: '2026-09-25' });
   postback('U-first', result.pageId, 'approve', 'adjust-first');
   postback('U-chief', result.pageId, 'approve', 'adjust-final');
-  const adjusted = api({ apiAction: 'adminAdjustLeave', token: 'admin-secret', pageId: result.pageId,
+  const adjusted = api({ apiAction: 'adminAdjustLeave', token: state.scriptProperties.ADMIN_TOKEN, pageId: result.pageId,
     requestId: requestId(66), resultStatus: 'อนุมัติ', leaveType: 'ลาป่วย',
     start: '2026-09-25', end: '2026-09-25', period: 'ครึ่งวันเช้า', reason: 'ป่วยจริง',
     substituteKey: 'สำรอง พร้อมงาน', adjustmentReason: 'ปรับตามเวลาที่ลาใช้จริง' });
@@ -679,6 +736,182 @@ test('pending reminder notifies current approver at 24h and chief at 48h only on
   assert(state.messages.length === firstRun, 'reminders were sent twice for the same assignment');
   assert(/approval-reminder:aged-assignment:24h/.test(leave.audit) &&
     /approval-reminder:aged-assignment:48h/.test(leave.audit), 'reminder audit markers were missing');
+});
+
+test('every outgoing LINE message uses a message type that LINE accepts', () => {
+  const invalid = state.messages.filter(item => !['flex', 'text'].includes(item.message.type));
+  assert(invalid.length === 0, invalid.length + ' card(s) were sent without a flex message wrapper');
+  assert(state.messages.filter(item => item.message.type === 'flex').every(item => item.message.altText),
+    'flex message without altText');
+});
+
+test('unsigned, altered, or borrowed button data is refused before any read, write, or push', () => {
+  const target = submit('token-owner', 80, { start: '2026-10-05', end: '2026-10-05' });
+  const other = submit('token-owner', 81, { start: '2026-10-06', end: '2026-10-06' });
+  assert(target.ok && other.ok, 'setup leave was not created');
+  const genuine = JSON.parse(cardData('U-first', target.pageId, 'approve'));
+  const otherCard = JSON.parse(cardData('U-first', other.pageId, 'approve'));
+  const variants = {
+    'legacy card': { t: 'leave', a: 'approve', p: target.pageId },
+    'blank signature': Object.assign({}, genuine, { s: '' }),
+    'wrong signature': Object.assign({}, genuine, { s: 'A'.repeat(genuine.s.length) }),
+    'swapped action': Object.assign({}, genuine, { a: 'reject' }),
+    'other leave': Object.assign({}, otherCard, { p: target.pageId }),
+    'other assignment': Object.assign({}, genuine, { n: 'assignment-forged' }),
+  };
+  Object.keys(variants).forEach(name => {
+    const before = { page: JSON.stringify(state.pages.get(target.pageId)), messages: state.messages.length,
+      audits: state.audits.length, logs: state.logs.length, reads: state.pageReads, replies: state.replies.length };
+    postbackRaw('U-first', JSON.stringify(variants[name]), 'evt-forged');
+    assert(JSON.stringify(state.pages.get(target.pageId)) === before.page, name + ' changed the leave');
+    assert(state.messages.length === before.messages, name + ' triggered a push message');
+    assert(state.audits.length === before.audits && state.logs.length === before.logs, name + ' wrote a sheet row');
+    assert(state.pageReads === before.reads, name + ' reached Notion');
+    assert(state.replies.length === before.replies + 1 && /ใช้ไม่ได้แล้ว/.test(state.replies[before.replies].message.text),
+      name + ' did not tell the tapper that the card is unusable');
+  });
+  ['not-json', 'null', '{"t":"other"}'].forEach(data => postbackRaw('U-first', data, 'evt-noise'));
+  assert(state.pageReads > 0 && parsed(target.pageId).status === 'รอผู้อนุมัติ', 'noise changed the leave');
+  postback('U-first', target.pageId, 'approve', 'evt-genuine');
+  assert(parsed(target.pageId).status === 'รอหัวหน้า สสอ.อนุมัติ', 'genuine card stopped working');
+});
+
+test('a card issued before the leave was edited cannot approve the edited leave', () => {
+  const created = submit('token-owner', 82, { start: '2026-10-07', end: '2026-10-07' });
+  const oldCard = cardData('U-first', created.pageId, 'approve');
+  const edited = api({ apiAction: 'update', accessToken: 'token-owner', pageId: created.pageId,
+    requestId: requestId(83), leaveType: 'ลากิจ', reason: 'เลื่อนวัน',
+    start: '2026-10-08', end: '2026-10-08', period: 'เต็มวัน' });
+  assert(created.ok && edited.ok, 'setup edit failed');
+  postbackRaw('U-first', oldCard, 'evt-stale');
+  assert(parsed(created.pageId).status === 'รอผู้อนุมัติ', 'stale card approved the edited leave');
+  assert(/การ์ดล่าสุด/.test(state.messages[state.messages.length - 1].message.text || ''), 'stale card was not explained');
+  postback('U-first', created.pageId, 'approve', 'evt-fresh');
+  assert(parsed(created.pageId).status === 'รอหัวหน้า สสอ.อนุมัติ', 'latest card did not work');
+});
+
+test('an approver who is no longer active and approved cannot decide a leave', () => {
+  const approver = state.roster.find(item => item.lineUserId === 'U-first');
+  const created = submit('token-owner', 84, { start: '2026-10-09', end: '2026-10-09' });
+  const cases = [{ employmentStatus: 'INACTIVE' }, { bindingStatus: 'REVOKED' }, { lineUserId: 'U-first-new' }];
+  cases.forEach(change => ['approve', 'reject'].forEach(action => {
+    const original = Object.assign({}, approver);
+    const logs = state.logs.length;
+    Object.assign(approver, change);
+    postback('U-first', created.pageId, action, 'evt-inactive');
+    Object.assign(approver, original);
+    const label = JSON.stringify(change) + ' ' + action;
+    assert(parsed(created.pageId).status === 'รอผู้อนุมัติ', label + ' changed the status');
+    assert(state.logs.length === logs + 1 && /เปลี่ยนผู้อนุมัติ/.test(state.logs[logs].message), label + ' was not logged');
+  }));
+  postback('U-first', created.pageId, 'reject', 'evt-active-again');
+  assert(parsed(created.pageId).status === 'ไม่อนุมัติ', 'active approver was blocked');
+});
+
+test('pending leaves from before signing can be re-sent with a working card', () => {
+  const created = submit('token-other', 85, { start: '2026-10-12', end: '2026-10-12' });
+  const orphan = submit('token-other', 86, { start: '2026-10-14', end: '2026-10-14' });
+  const property = pageId => state.pages.get(pageId).properties['ผู้อนุมัติปัจจุบัน'].rich_text[0];
+  const rewrite = (pageId, change) => {
+    const info = JSON.parse(property(pageId).plain_text);
+    change(info);
+    property(pageId).plain_text = JSON.stringify(info);
+  };
+  rewrite(created.pageId, info => { delete info.assignmentId; delete info.assignedAt; });
+  rewrite(orphan.pageId, info => { info.userIds = ['U-left-office']; });
+  const pending = call('queryPendingLeaves_()').length;
+  const before = state.messages.length;
+  const result = call('resendPendingLeaveCards_(getSettings_())');
+  assert(result.sent === pending - 1 && result.failed === 0, 'unexpected resend result ' + JSON.stringify(result));
+  assert(result.needsReassign.length === 1 && /2569/.test(result.needsReassign[0]), 'orphaned leave was not reported');
+  assert(state.messages.length === before + pending - 1, 'resend sent an unexpected number of messages');
+  postback('U-first', created.pageId, 'approve', 'evt-resent');
+  assert(parsed(created.pageId).status === 'รอหัวหน้า สสอ.อนุมัติ', 're-sent card did not work');
+});
+
+test('admin leave changes name the LINE admin, and failed admin logins are recorded and alerted', () => {
+  state.settings.admin_staff = 'สำรอง พร้อมงาน';
+  const created = submit('token-other', 95, { start: '2026-10-19', end: '2026-10-19' });
+  const change = { pageId: created.pageId, targetStaffKey: 'ชาญ ชำนาญ', reason: 'ผู้อนุมัติไม่อยู่', requestId: requestId(96) };
+  const reassigned = api(Object.assign({ apiAction: 'adminReassignApprover', accessToken: 'token-backup' }, change));
+  const audit = state.audits.filter(item => item.action === 'leave.reassign').pop();
+  assert(reassigned.ok && /U-backup/.test(audit.actor) && /สำรอง พร้อมงาน/.test(audit.actor), 'audit log did not name the admin');
+  assert(/สำรอง พร้อมงาน \(ผู้ดูแลระบบ\) เปลี่ยนผู้อนุมัติ/.test(parsed(created.pageId).audit), 'leave audit did not name the admin');
+  assert(!state.messages.slice(-4).some(item => /สำรอง พร้อมงาน/.test(item.message.text || '')), 'admin name leaked into LINE messages');
+
+  ['evt-admin-named-1', 'evt-admin-named-2'].forEach(eventId => {
+    const current = parsed(created.pageId).currentApprover;
+    if (current) postback(current.userIds[0], created.pageId, 'approve', eventId);
+  });
+  const adjusted = api({ apiAction: 'adminAdjustLeave', accessToken: 'token-backup', pageId: created.pageId,
+    requestId: requestId(97), resultStatus: 'ยกเลิก', leaveType: 'ลากิจ', start: '2026-10-19', end: '2026-10-19',
+    period: 'เต็มวัน', reason: 'ไม่ได้ลา', adjustmentReason: 'มาปฏิบัติงานตามปกติ' });
+  assert(adjusted.ok, 'adjustment failed: ' + adjusted.error);
+  assert(/U-backup/.test(state.audits.filter(item => item.action === 'leave.admin-adjust').pop().actor), 'adjust audit has no actor');
+  assert(/สำรอง พร้อมงาน.*ผู้ดูแลปรับผล/.test(parsed(created.pageId).audit), 'adjusted leave did not name the admin');
+
+  const count = state.audits.length;
+  for (let i = 0; i < 6; i++) assert(!api({ apiAction: 'adminLeaveList', token: 'wrong-guess' }).ok, 'bad token accepted');
+  api({ apiAction: 'adminLeaveList', token: '' });
+  const recorded = state.audits.slice(count).map(item => item.action);
+  assert(recorded.filter(action => action === 'admin.login.alert').length === 1 && recorded.length <= 2,
+    'unexpected login failure rows ' + recorded);
+  assert(!JSON.stringify(state.audits).includes('wrong-guess'), 'attempted token was stored');
+
+  state.auditRows = [
+    [new NativeDate(FIXED_NOW), '', 'admin', 'admin.save_settings', 'Settings', '', ''],
+    [new NativeDate(FIXED_NOW), '', 'unknown', 'admin.login.alert', 'main', '', '{"attempts":5}'],
+  ];
+  const alerts = () => state.messages.filter(item => /หน้าผู้ดูแลไม่สำเร็จ/.test(item.message.text || ''));
+  call('pendingLeaveReminderJob()');
+  assert(alerts().length === 1 && alerts()[0].target === 'U-backup', 'admin was not alerted');
+  call('pendingLeaveReminderJob()');
+  assert(alerts().length === 1, 'the same alert was sent twice');
+  state.settings.admin_staff = '';
+});
+
+test('a short shared admin token is refused without blocking LINE admins', () => {
+  const original = state.scriptProperties.ADMIN_TOKEN;
+  state.settings.admin_staff = 'สำรอง พร้อมงาน';
+  ['short-token', 'x'.repeat(31), ''].forEach(token => {
+    state.scriptProperties.ADMIN_TOKEN = token;
+    const shared = api({ apiAction: 'adminLeaveList', token });
+    assert(!shared.ok && shared.code === 'UNCONFIGURED' && /32/.test(shared.error), 'short token result: ' + JSON.stringify(shared));
+    assert(api({ apiAction: 'adminLeaveList', token: '', accessToken: 'token-backup' }).ok, 'LINE admin was blocked');
+    const expired = api({ apiAction: 'adminLeaveList', token: '', accessToken: 'expired-line-token' });
+    assert(expired.code === 'UNAUTHORIZED', 'an expired LINE session was reported as ' + expired.code);
+  });
+  state.scriptProperties.ADMIN_TOKEN = 'x'.repeat(32);
+  assert(api({ apiAction: 'adminLeaveList', token: 'x'.repeat(32) }).ok, 'a 32-character token was refused');
+  state.scriptProperties.ADMIN_TOKEN = original;
+  state.settings.admin_staff = '';
+});
+
+// Must stay last: it inspects every card the scenarios above sent.
+test('leave reasons reach approvers privately and never the group', () => {
+  const alerts = [];
+  context.SpreadsheetApp.getUi = () => ({ alert: message => alerts.push(message) });
+  call('testLeaveCardNow()');
+  assert(/ส่งการ์ดตัวอย่างแล้ว/.test(alerts[0]), 'the sample card was not sent: ' + alerts[0]);
+
+  const cards = state.messages.filter(item => item.message.type === 'flex');
+  const reasonOf = item => {
+    const row = item.message.contents.body.contents[1].contents.find(line => line.contents[0].text === 'เหตุผล:');
+    return row ? row.contents[1].text : null;
+  };
+  const isNotice = item => item.message.contents.header.contents[0].text === 'แจ้งการลา';
+  const group = cards.filter(item => item.target === 'group-main');
+  const approvals = group.filter(item => !isNotice(item));
+  const notices = group.filter(isNotice);
+  assert(approvals.length > 1 && notices.length, 'the scenarios no longer send both kinds of group card');
+  assert(approvals.every(item => reasonOf(item) === 'ไม่แสดงในกลุ่ม'), 'a group approval card shows: ' +
+    approvals.map(reasonOf).join(' | '));
+  assert(notices.every(item => reasonOf(item) === null), 'a group notice shows: ' + notices.map(reasonOf).join(' | '));
+  assert(cards.some(item => item.target !== 'group-main' && reasonOf(item) === 'ทดสอบระบบ'),
+    'private approval cards lost the reason');
+  const groupText = JSON.stringify(state.messages.filter(item => item.target === 'group-main'));
+  ['ทดสอบระบบ', 'แก้ไขแล้ว', 'แก้ไขเหตุผลขอลา', 'เลื่อนวัน', 'ป่วยจริง'].forEach(reason =>
+    assert(!groupText.includes(reason), 'the group received a leave reason: ' + reason));
 });
 
 console.log('Synthetic leave E2E: ' + passed + ' passed, ' + failed + ' failed');

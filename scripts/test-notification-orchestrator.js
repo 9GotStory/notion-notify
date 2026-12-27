@@ -29,6 +29,13 @@ function formatDate(date, timeZone, format) {
   return format.replace(/yyyy|yy|MM|dd|HH|mm|ss/g, token => replacements[token]);
 }
 
+// Like Google Sheets: a leading "=" makes a formula, a leading apostrophe forces text and is not stored.
+function storedCell(value) {
+  if (typeof value !== 'string') return value;
+  if (value.startsWith('=')) return '#FORMULA:' + value;
+  return value.startsWith("'") ? value.slice(1) : value;
+}
+
 function createFakeSheet(name, initialRows) {
   const rows = (initialRows || []).map(row => row.slice());
   return {
@@ -69,13 +76,13 @@ function createFakeSheet(name, initialRows) {
         },
         setValue(value) {
           while (rows.length <= rStart) rows.push([]);
-          rows[rStart][cStart] = value;
+          rows[rStart][cStart] = storedCell(value);
         },
         setValues(values) {
           values.forEach((line, rIdx) => {
             while (rows.length <= rStart + rIdx) rows.push([]);
             line.forEach((val, cIdx) => {
-              rows[rStart + rIdx][cStart + cIdx] = val;
+              rows[rStart + rIdx][cStart + cIdx] = storedCell(val);
             });
           });
         },
@@ -84,7 +91,7 @@ function createFakeSheet(name, initialRows) {
       };
     },
     appendRow(row) {
-      rows.push(row.slice());
+      rows.push(row.map(storedCell));
     },
     deleteRows(startRow, count) {
       rows.splice(startRow - 1, count);
@@ -151,7 +158,6 @@ function createNotificationHarness(options) {
     NOTION_TOKEN: 'secret_notion_test',
     LINE_CHANNEL_ACCESS_TOKEN: 'secret_line_test',
     LOGIN_CHANNEL_ID: '2000000001',
-    GATEWAY_SHARED_SECRET: 'secret_gateway_test',
   }, opts.props || {})));
 
   let triggerSeq = 1;
@@ -277,6 +283,7 @@ function createNotificationHarness(options) {
         return builder;
       },
     },
+    HtmlService: { createHtmlOutput: html => ({ html, setTitle() { return this; } }) },
     ContentService: {
       MimeType: { JSON: 'application/json', JAVASCRIPT: 'application/javascript' },
       createTextOutput(text) {
@@ -769,23 +776,6 @@ runScenario('orchestratorLogsInvalidDynamicConfigOncePerDayWithoutSpam', () => {
   assert(logsOf(state).length === 1, 'subsequent tick must not spam additional skip logs');
 });
 
-function signedGatewayPostEvent(payload, nowMs, secret, nonce) {
-  const timestamp = String(nowMs);
-  const canonical = timestamp + '\n' + nonce + '\n' + JSON.stringify(payload);
-  const signature = crypto.createHmac('sha256', secret).update(canonical, 'utf8').digest('base64');
-  return {
-    postData: {
-      contents: JSON.stringify({
-        gatewayEnvelope: true,
-        timestamp,
-        nonce,
-        signature,
-        payload,
-      }),
-    },
-  };
-}
-
 runScenario('triggerSyncMigratesLegacyTriggersToSingle15MinuteTriggerAndCleansUpWhenDisabled', () => {
   const { context, state } = createNotificationHarness({
     now: '2026-08-06T07:00:00+07:00',
@@ -839,6 +829,8 @@ runScenario('installTriggerAndSystemHealthReflect15MinutePollingAndDynamicConfig
 
   // collectSystemHealth_ warns about legacy trigger before installTrigger
   const beforeFindings = vm.runInContext('collectSystemHealth_()', context);
+  assert(beforeFindings.some(f => /ADMIN_TOKEN/.test(f[1]) && /32/.test(f[1])),
+    'collectSystemHealth_ must warn when ADMIN_TOKEN is missing or too short');
   assert(beforeFindings.some(f => f[0] === 'warn' && /15 นาที|เดิม/.test(f[1])),
     'collectSystemHealth_ must warn about unmigrated legacy trigger, got ' + JSON.stringify(beforeFindings));
 
@@ -862,40 +854,86 @@ runScenario('installTriggerAndSystemHealthReflect15MinutePollingAndDynamicConfig
     'collectSystemHealth_ must warn about invalid dynamic timing config, got ' + JSON.stringify(invalidFindings));
 });
 
-runScenario('internalRescheduleEndpointMigratesTriggerAndPreservesResponseContract', () => {
-  const { context, state } = createNotificationHarness({
-    now: '2026-08-06T07:00:00+07:00',
-    triggers: [
-      { uniqueId: 'legacy-1', handler: 'checkAndSendNotification', kind: 'at' },
-    ],
-  });
+runScenario('doPostAcceptsDirectApiAndRejectsLineWebhookUntilExplicitlyEnabled', () => {
+  const { context, state } = createNotificationHarness({ now: '2026-08-06T07:00:00+07:00' });
+  vm.runInContext(`
+    __handled = [];
+    handleApiRequest_ = body => { __handled.push('api:' + body.apiAction); return { ok: true }; };
+    handleLeavePostback_ = (event, id) => { __handled.push('postback:' + id); };
+  `, context);
+  const post = payload => {
+    context.__testEvent = { postData: { contents: JSON.stringify(payload) } };
+    return JSON.parse(vm.runInContext('doPost(__testEvent).getContent()', context));
+  };
+  const handled = () => vm.runInContext('__handled.join(",")', context);
+  const webhook = { events: [{ type: 'postback', webhookEventId: 'evt-1', source: {}, postback: { data: '{}' } }] };
 
-  const enabledEvent = signedGatewayPostEvent(
-    { internalAction: 'reschedule-notification' },
-    state.getNow().getTime(),
-    'secret_gateway_test',
-    '11111111-1111-1111-1111-111111111111'
-  );
-  context.__testEvent = enabledEvent;
-  const enabledRes = JSON.parse(vm.runInContext('doPost(__testEvent).getContent()', context));
-  assert(enabledRes.ok === true && typeof enabledRes.nextRun === 'string' && enabledRes.nextRun === '2026-08-06T01:00:00.000Z',
-    'enabled reschedule must preserve { ok: true, nextRun: ISO }, got ' + JSON.stringify(enabledRes));
-  const notifyTriggers = state.triggers.filter(t => t.handler === 'checkAndSendNotification');
-  assert(notifyTriggers.length === 1 && notifyTriggers[0].everyMinutes === 15,
-    'reschedule endpoint must migrate legacy trigger to 15-minute trigger');
+  assert(post({ apiAction: 'session' }).ok === true && handled() === 'api:session',
+    'direct API request must reach the router without extra properties');
 
-  vm.runInContext("setSettingValue_('enabled', 'FALSE')", context);
-  const disabledEvent = signedGatewayPostEvent(
-    { internalAction: 'reschedule-notification' },
-    state.getNow().getTime(),
-    'secret_gateway_test',
-    '22222222-2222-2222-2222-222222222222'
-  );
-  context.__testEvent = disabledEvent;
-  const disabledRes = JSON.parse(vm.runInContext('doPost(__testEvent).getContent()', context));
-  assert(disabledRes.ok === true && disabledRes.nextRun === null,
-    'disabled reschedule must preserve { ok: true, nextRun: null }, got ' + JSON.stringify(disabledRes));
-  assert(state.triggers.filter(t => t.handler === 'checkAndSendNotification').length === 0,
-    'disabled reschedule must remove all notification triggers');
+  assert(post(webhook).code === 'PROCESSING_FAILED' && handled() === 'api:session',
+    'LINE webhook must be rejected before processing when the switch is absent');
+  // แนบ apiAction มาด้วยก็ต้องไม่เลี่ยงด่านของ webhook
+  assert(post(Object.assign({ apiAction: 'session' }, webhook)).code === 'PROCESSING_FAILED' && handled() === 'api:session',
+    'mixed webhook/API body must not bypass the webhook switch');
+
+  state.props.set('ALLOW_UNSIGNED_LINE_WEBHOOK', 'TRUE');
+  assert(post(webhook).status === 'ok' && handled() === 'api:session,postback:evt-1',
+    'LINE webhook must be processed when explicitly enabled');
 });
 
+runScenario('externalTextIsNeverStoredAsASheetFormula', () => {
+  const { context, state } = createNotificationHarness({ now: '2026-08-06T07:00:00+07:00' });
+  const formula = '=IMPORTXML("https://example.com","//a")';
+  context.__formula = formula;
+  vm.runInContext(`
+    claimSecurityEventOnce_('line-webhook', __formula, 60000);
+    appendAuditEvent_(__formula, __formula, 'test', __formula, __formula, __formula);
+    logResult_(new Date(), __formula, __formula);
+    setSettingValue_('new_key', __formula);
+    setSettingValue_('new_key', __formula);
+    upsertSettingRow_('seeded_key', __formula, __formula);
+  `, context);
+  const cells = name => state.sheets.get(name).rows.slice(-1)[0];
+  assert(cells('SecurityEvents')[2] === formula, 'SecurityEvents stored ' + cells('SecurityEvents')[2]);
+  [1, 2, 4, 5, 6].forEach(i => assert(cells('AuditLog')[i] === formula, 'AuditLog stored ' + cells('AuditLog')[i]));
+  [2, 3].forEach(i => assert(cells('Logs')[i] === formula, 'Logs stored ' + cells('Logs')[i]));
+  const settings = state.sheets.get('Settings').rows;
+  assert(settings.find(row => row[0] === 'new_key')[1] === formula, 'Settings stored a formula');
+  assert(settings.find(row => row[0] === 'seeded_key')[2] === formula, 'Settings description stored a formula');
+  assert(vm.runInContext("claimSecurityEventOnce_('line-webhook', __formula, 60000)", context) === false,
+    'escaping broke duplicate event detection');
+});
+
+runScenario('apiCallsInTheUrlAreRefusedWithoutBeingProcessed', () => {
+  ['main', 'webapp'].forEach(project => {
+    const { context } = createNotificationHarness({ now: '2026-08-06T07:00:00+07:00' });
+    context.__handled = 0;
+    // Both projects define doGet, so load the webapp over the main project's copy.
+    if (project === 'webapp') {
+      const source = fs.readFileSync(path.resolve(__dirname, '../apps/webapp/WebApp.gs'), 'utf8');
+      const router = source.slice(source.indexOf('function doGet('), source.indexOf('function adminSpreadsheetId_('));
+      vm.runInContext("ADMIN_PAGE_URL = 'https://example.com/admin/';" + router +
+        'handleAdminApiRequest_ = () => { __handled++; return { ok: true }; };', context);
+    }
+    vm.runInContext('handleApiRequest_ = () => { __handled++; return { ok: true }; };', context);
+    const get = parameter => {
+      context.__event = { parameter };
+      return vm.runInContext('doGet(__event)', context);
+    };
+
+    [{}, { callback: 'steal' }].forEach(extra => {
+      const output = get(Object.assign({ apiAction: 'get_settings', token: 'secret-in-url', accessToken: 'line-in-url' }, extra));
+      const body = JSON.parse(output.text);
+      assert(body.ok === false && body.code === 'METHOD_NOT_ALLOWED' && body.error, project + ' answered ' + output.text);
+      assert(output.mimeType === 'application/json', project + ' still answers as a script');
+      assert(!/in-url/.test(output.text), project + ' echoed a credential');
+    });
+    assert(context.__handled === 0, project + ' processed an API call sent in the URL');
+    assert(/<(div|html)/.test(get({}).html), project + ' lost the page shown in a browser');
+
+    context.__event = { parameter: { token: 'x' }, postData: { contents: JSON.stringify({ apiAction: 'get_settings' }) } };
+    assert(JSON.parse(vm.runInContext('doPost(__event)', context).text).ok === true && context.__handled === 1,
+      project + ' stopped accepting POST');
+  });
+});

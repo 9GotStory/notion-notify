@@ -2,9 +2,8 @@
  * JSON API ของหน้าตั้งค่าผู้ดูแล — UI อยู่บน GitHub Pages (web/admin/) เรียกผ่าน fetch
  *
  * โมเดล: deployment นี้เป็น API ล้วน deploy แบบ "Execute as: Me + Anyone (anonymous)"
- * ทุกคำขอต้องมี token ตรงกับ Script Property ADMIN_TOKEN (fail-closed — ยังไม่ตั้ง = ปฏิเสธทุกคำขอ)
- * direct mode เรียก deployment นี้ด้วย GET; ต้องตั้ง ALLOW_LEGACY_DIRECT=TRUE อย่างชัดเจน
- * โค้ดยังรองรับ signed envelope ผ่าน gateway หากย้ายสถาปัตยกรรมในอนาคต
+ * ทุกคำขอต้องมี token ตรงกับ Script Property ADMIN_TOKEN (fail-closed — ยังไม่ตั้งหรือสั้นกว่า 32 ตัวอักษร = ใช้รหัสกลางไม่ได้)
+ * หน้าเว็บเรียก deployment นี้โดยตรงด้วย POST (body เป็น JSON)
  * เปิด URL นี้ด้วย browser เอง (ไม่มี apiAction) =  meta-refresh ไปหน้า admin บน GitHub Pages
  *
  * ทำไมต้องเป็นโปรเจกต์แยกจากโปรเจกต์หลัก: doGet/doPost เป็น entry point ระดับโปรเจกต์ การแยกไว้ทำให้
@@ -13,6 +12,9 @@
  */
 
 const ADMIN_PAGE_URL = 'https://9gotstory.github.io/notion-notify/web/admin/';
+// Apps Script ไม่เห็น IP ผู้เรียก จึงจำกัดการเดารายคนไม่ได้ และการล็อกรหัสกลางจะเปิดช่องให้คนนอกแกล้งล็อก
+// ใช้ความยาวรหัสกันการเดาแทน (ค่าเดียวกับ ADMIN_TOKEN_MIN_LENGTH ใน apps/main/Security.gs)
+const ADMIN_TOKEN_MIN_LENGTH = 32;
 const MAX_JSON_PARAM_LENGTH = 5000; // จำกัด JSON ซ้อนในคำขอ admin — payload จริง (settings/approvers) < 2KB
 const REPORT_DATA_SOURCE_CACHE_ = {};
 
@@ -21,17 +23,9 @@ const REPORT_DATA_SOURCE_CACHE_ = {};
 function doGet(e) {
   const params = (e && e.parameter) || {};
   if (params.apiAction) {
-    if (adminGatewayRequired_()) {
-      return jsonOutput_({ ok: false, code: 'GATEWAY_REQUIRED', error: 'คำขอนี้ต้องส่งผ่าน security gateway ด้วย POST' });
-    }
-    const result = handleAdminApiRequest_(params);
-    // JSONP สำรองกรณี CORS โดนบล็อก — รูปแบบเดียวกับ Webhook.gs ของโปรเจกต์หลัก
-    if (params.callback && /^[A-Za-z0-9_.]{1,64}$/.test(params.callback)) {
-      return ContentService
-        .createTextOutput(params.callback + '(' + JSON.stringify(result) + ');')
-        .setMimeType(ContentService.MimeType.JAVASCRIPT);
-    }
-    return jsonOutput_(result);
+    // API รับเฉพาะ POST: ข้อมูลรับรองใน URL ค้างในประวัติเบราว์เซอร์และ log ได้
+    return jsonOutput_({ ok: false, code: 'METHOD_NOT_ALLOWED',
+      error: 'หน้านี้เป็นรุ่นเก่า กรุณาปิดแล้วเปิดใหม่อีกครั้ง' });
   }
   // เปิดด้วย browser เอง — หน้า UI ย้ายไป GitHub Pages แล้ว พาตามไป (ลิงก์ที่คน bookmark ไว้ไม่ตาย)
   return HtmlService.createHtmlOutput(
@@ -41,14 +35,14 @@ function doGet(e) {
     '<body style="font-family:sans-serif;padding:48px 24px;text-align:center;color:#333;line-height:1.8">' +
     '<p style="font-size:16px;font-weight:600">หน้าตั้งค่าย้ายไปที่ใหม่แล้ว — กำลังพาไป</p>' +
     '<p style="font-size:14px"><a href="' + ADMIN_PAGE_URL + '" style="color:#0F6E56">' + ADMIN_PAGE_URL + '</a></p>' +
-    '<p style="font-size:12px;color:#999">URL นี้เป็น endpoint ของ API (เรียกพร้อม apiAction + token)</p>' +
+    '<p style="font-size:12px;color:#999">URL นี้เป็น endpoint ของ API (รับคำขอแบบ POST จากหน้าเว็บเท่านั้น)</p>' +
     '</body></html>'
   );
 }
 
 function doPost(e) {
   try {
-    const params = unwrapAdminGatewayEnvelope_(JSON.parse(e.postData.contents));
+    const params = JSON.parse(e.postData.contents) || {};
     return jsonOutput_(handleAdminApiRequest_(params));
   } catch (err) {
     console.error(err);
@@ -62,22 +56,24 @@ function jsonOutput_(obj) {
     .setMimeType(ContentService.MimeType.JSON);
 }
 
-function adminGatewaySecret_() {
-  return String(PropertiesService.getScriptProperties().getProperty('GATEWAY_SHARED_SECRET') || '').trim();
-}
-
-function adminGatewayRequired_() {
-  const allowLegacy = String(PropertiesService.getScriptProperties().getProperty('ALLOW_LEGACY_DIRECT') || '')
-    .toUpperCase() === 'TRUE';
-  return !allowLegacy;
-}
-
 function adminSpreadsheetId_() {
   const id = String(PropertiesService.getScriptProperties().getProperty('SPREADSHEET_ID') || '').trim();
   if (!/^[A-Za-z0-9_-]{20,}$/.test(id)) {
     throw new Error('ยังไม่ได้ตั้งค่า SPREADSHEET_ID ใน Script Properties');
   }
   return id;
+}
+
+// ข้อความที่ขึ้นต้นด้วย = ถูกชีตตีความเป็นสูตร ค่าจากภายนอก (เช่น ชื่อ LINE) จึงสั่งให้ชีตของเราทำงานได้
+// เติม ' นำหน้าเพื่อบังคับเป็นข้อความ (ชีตไม่แสดงและไม่คืน ' ตอนอ่าน) — อ่านแล้วเขียนกลับจึงต้องผ่านที่นี่ซ้ำ
+// ตัวเลขติดลบ/มีเครื่องหมายบวกยังเป็นตัวเลขตามเดิม (คู่กับ sheetText_ ใน apps/main/Security.gs)
+function adminSheetText_(value) {
+  return typeof value === 'string' && /^[=+\-@]/.test(value) && isNaN(Number(value)) ? "'" + value : value;
+}
+
+/** ใช้กับทุกแถวที่เขียนลงชีต (มี contract ใน scripts/check-syntax.js บังคับ) */
+function adminSheetRow_(values) {
+  return values.map(value => adminSheetText_(value));
 }
 
 function adminSecureEqual_(left, right) {
@@ -89,63 +85,9 @@ function adminSecureEqual_(left, right) {
   return diff === 0;
 }
 
-function claimAdminGatewayNonce_(nonce) {
-  const sheetName = 'SecurityEvents';
-  const lock = LockService.getScriptLock();
-  if (!lock.tryLock(10000)) throw new Error('ระบบกำลังตรวจคำขออื่นอยู่');
-  try {
-    const ss = SpreadsheetApp.openById(adminSpreadsheetId_());
-    let sheet = ss.getSheetByName(sheetName);
-    if (!sheet) {
-      sheet = ss.insertSheet(sheetName);
-      sheet.getRange(1, 1, 2, 4).setValues([
-        ['บันทึกความปลอดภัย', '', '', ''],
-        ['เวลา', 'ประเภท', 'รหัส', 'หมดอายุ'],
-      ]);
-      sheet.hideSheet();
-    }
-    const now = Date.now();
-    const lastRow = sheet.getLastRow();
-    const rows = lastRow >= 3 ? sheet.getRange(3, 1, lastRow - 2, 4).getValues() : [];
-    for (let i = rows.length - 1; i >= 0; i--) {
-      const expiresAt = rows[i][3] instanceof Date ? rows[i][3].getTime() : Number(rows[i][3]);
-      if (expiresAt && expiresAt < now) sheet.deleteRow(3 + i);
-      else if (String(rows[i][1]) === 'admin-gateway-nonce' && String(rows[i][2]) === nonce) return false;
-    }
-    sheet.appendRow([new Date(now), 'admin-gateway-nonce', nonce, new Date(now + 10 * 60 * 1000)]);
-    return true;
-  } finally {
-    lock.releaseLock();
-  }
-}
-
-function unwrapAdminGatewayEnvelope_(body) {
-  // ไม่มี envelope = คำขอตรงจากหน้าเว็บ (POST body JSON) — ยอมได้เฉพาะ legacy mode
-  // ที่เจ้าของระบบเปิด ALLOW_LEGACY_DIRECT ไว้ แบบเดียวกับ unwrapGatewayEnvelope_ ของโปรเจกต์หลัก
-  // เมื่อตัด flag ตอน cutover เกตเวย์ ทางตรง (ทั้ง GET ของ doGet และ POST ของ doPost) จะถูกปฏิเสธพร้อมกัน
-  if (!body || !body.gatewayEnvelope) {
-    if (adminGatewayRequired_()) throw new Error('คำขอนี้ต้องผ่าน security gateway');
-    return body || {};
-  }
-  const secret = adminGatewaySecret_();
-  if (!secret) throw new Error('ยังไม่ได้ตั้งค่า GATEWAY_SHARED_SECRET');
-  const timestamp = String(body.timestamp || '');
-  const nonce = String(body.nonce || '');
-  const payload = body.payload;
-  if (!/^\d{13}$/.test(timestamp) || !/^[0-9a-f-]{36}$/i.test(nonce) ||
-      !payload || typeof payload !== 'object' || Array.isArray(payload)) throw new Error('รูปแบบคำขอไม่ถูกต้อง');
-  if (Math.abs(Date.now() - Number(timestamp)) > 5 * 60 * 1000) throw new Error('คำขอหมดอายุแล้ว');
-  const canonical = timestamp + '\n' + nonce + '\n' + JSON.stringify(payload);
-  const expected = Utilities.base64Encode(Utilities.computeHmacSha256Signature(
-    canonical, secret, Utilities.Charset.UTF_8));
-  if (!adminSecureEqual_(expected, body.signature)) throw new Error('ลายเซ็น gateway ไม่ถูกต้อง');
-  if (!claimAdminGatewayNonce_(nonce)) throw new Error('คำขอนี้ถูกประมวลผลไปแล้ว');
-  return payload;
-}
-
 // ---------- ล็อกอินผู้ดูแลด้วย LINE (ทางเลือกที่ยืดหยุ่นกว่าการแจกรหัส ADMIN_TOKEN) ----------
 // เพิ่ม/ถอดสิทธิ์ = แก้คีย์ admin_staff ในชีต Settings (ชื่อต้นคั่นลูกน้ำ) — ไม่ต้องเปลี่ยนรหัสกลาง
-// ADMIN_TOKEN ยังใช้ได้เท่าเดิมเป็นทางกู้ฉุกเฉินเมื่อ LINE/การผูกบัญชีมีปัญหา
+// ADMIN_TOKEN ยังใช้ได้เป็นทางกู้ฉุกเฉินเมื่อ LINE/การผูกบัญชีมีปัญหา
 
 // ตรวจ LINE access token กับ LINE โดยตรง — แบบเดียวกับ verifyLineToken_ ของโปรเจกต์หลัก
 // (ใช้เฉพาะ token ผู้ใช้ ไม่ต้องถือ LINE_CHANNEL_ACCESS_TOKEN — คุณสมบัติเดิมของโปรเจกต์นี้คงเดิม)
@@ -257,7 +199,7 @@ function findAdminStaffByLineUserId_(userId) {
   return row ? (String(row[1]).trim() + ' ' + String(row[2]).trim()).replace(/\s+/g, ' ') : null;
 }
 
-// apiAction: admin_login — ล็อกอินด้วย LINE token (ผ่านด่าน requireAdminToken_ โดยเฉพาะ)
+// apiAction: admin_login — ล็อกอินด้วย LINE token (ไม่ผ่านด่าน authenticateAdmin_)
 // คืนชื่อ-สกุลผู้ใช้ให้หน้าเว็บแสดงว่าล็อกอินเป็นใคร
 function api_adminLogin_(params) {
   const accessToken = String((params && params.accessToken) || '').trim();
@@ -268,47 +210,113 @@ function api_adminLogin_(params) {
   } catch (err) {
     return { ok: false, code: err.publicCode || 'UNAUTHORIZED', error: err.message };
   }
-  const staffKey = findAdminStaffByLineUserId_(profile.userId);
-  if (!staffKey || !adminStaffNameSet_(api_getSettings().admin_staff).has(staffKey)) {
-    return { ok: false, code: 'UNAUTHORIZED', error: 'บัญชี LINE นี้ยังไม่ได้รับสิทธิ์ผู้ดูแลระบบ' };
-  }
-  return { ok: true, actor: staffKey, via: 'line' };
+  const actor = adminActorFromLineProfile_(profile);
+  if (!actor) return { ok: false, code: 'UNAUTHORIZED', error: 'บัญชี LINE นี้ยังไม่ได้รับสิทธิ์ผู้ดูแลระบบ' };
+  return { ok: true, actor: actor.label, via: 'line' };
 }
 
-// ตรวจสิทธิ์ทุกคำขอ — fail-closed ทุกกรณี (คืน error object ถ้าไม่ผ่าน, null ถ้าผ่าน)
-// สองทาง: รหัสกลาง ADMIN_TOKEN (เดิม ใช้ได้เท่าเดิมทุกประการ) หรือ LINE token ของผู้ได้รับสิทธิ์ (ใหม่)
-function requireAdminToken_(params) {
+// ผู้ทำรายการ: id ลง AuditLog, label ลงช่องที่คนอ่านในชีต
+// รหัสกลางใช้ร่วมกันหลายคน จึงระบุได้แค่ว่าเป็น "ผู้ดูแลระบบ" — ต้องล็อกอินด้วย LINE จึงรู้ว่าใคร
+const SHARED_TOKEN_ACTOR = { id: 'admin', label: 'ผู้ดูแลระบบ' };
+
+/** คืนผู้ทำรายการเมื่อบัญชี LINE นี้มีสิทธิ์ผู้ดูแล ไม่มีสิทธิ์ = จดความพยายามแล้วคืน null */
+function adminActorFromLineProfile_(profile) {
+  const staffKey = findAdminStaffByLineUserId_(profile.userId);
+  if (staffKey && adminStaffNameSet_(api_getSettings().admin_staff).has(staffKey)) {
+    return { id: profile.userId + ' (' + staffKey + ')', label: staffKey };
+  }
+  recordAdminAuthFailure_(profile.userId);
+  return null;
+}
+
+// ตรวจสิทธิ์ทุกคำขอ — fail-closed ทุกกรณี (คืน { actor } ถ้าผ่าน, { error } ถ้าไม่ผ่าน)
+// สองทาง: รหัสกลาง ADMIN_TOKEN (ต้องยาวพอ) หรือ LINE token ของผู้ได้รับสิทธิ์
+function authenticateAdmin_(params) {
   const accessToken = String(params.accessToken || '').trim();
   if (accessToken) {
     try {
       const profile = verifyAdminLineToken_(accessToken);
-      const staffKey = findAdminStaffByLineUserId_(profile.userId);
-      if (staffKey && adminStaffNameSet_(api_getSettings().admin_staff).has(staffKey)) return null;
+      const actor = adminActorFromLineProfile_(profile);
+      if (actor) return { actor: actor };
     } catch (err) {
       // LINE ขัดข้องชั่วคราว ≠ ไม่มีสิทธิ์ — คืน code ต่างออกไป ให้หน้าเว็บโชว์ "ลองอีกครั้ง"
       // โดยไม่ล้างเซสชัน (api.js ล้างเฉพาะ UNAUTHORIZED/UNCONFIGURED)
       if (err && err.publicCode === 'LINE_UNAVAILABLE') {
-        return { ok: false, code: 'LINE_UNAVAILABLE', error: err.message };
+        return { error: { ok: false, code: 'LINE_UNAVAILABLE', error: err.message } };
       }
       /* ตกไปที่ปฏิเสธด้านล่าง */
     }
-    return { ok: false, code: 'UNAUTHORIZED', error: 'เซสชัน LINE หมดอายุหรือไม่มีสิทธิ์ผู้ดูแล — กรุณาเข้าสู่ระบบใหม่' };
+    return { error: { ok: false, code: 'UNAUTHORIZED', error: 'เซสชัน LINE หมดอายุหรือไม่มีสิทธิ์ผู้ดูแล — กรุณาเข้าสู่ระบบใหม่' } };
   }
   const expected = String(PropertiesService.getScriptProperties().getProperty('ADMIN_TOKEN') || '').trim();
-  if (!expected) {
-    return {
+  if (expected.length < ADMIN_TOKEN_MIN_LENGTH) {
+    return { error: {
       ok: false, code: 'UNCONFIGURED',
-      error: 'ยังไม่ได้ตั้ง ADMIN_TOKEN — เปิดโปรเจกต์ Apps Script นี้ > Project Settings > Script Properties > เพิ่มคีย์ ADMIN_TOKEN (32 ตัวอักษร) แล้วลองใหม่',
-    };
+      error: 'ยังไม่ได้ตั้ง ADMIN_TOKEN หรือตั้งไว้สั้นกว่า ' + ADMIN_TOKEN_MIN_LENGTH + ' ตัวอักษร — เปิดโปรเจกต์ Apps Script นี้ > Project Settings > Script Properties > ตั้ง ADMIN_TOKEN ใหม่ แล้วลองอีกครั้ง',
+    } };
   }
   const given = String(params.token || '');
   if (!adminSecureEqual_(given, expected)) {
-    return { ok: false, code: 'UNAUTHORIZED', error: 'รหัสผู้ดูแลไม่ถูกต้อง — กรุณาตรวจสอบอีกครั้งหรือติดต่อผู้ดูแลระบบ' };
+    if (given) recordAdminAuthFailure_(''); // ไม่ส่งรหัสมาเลย = ยังไม่ล็อกอิน ไม่ใช่การเดารหัส
+    return { error: { ok: false, code: 'UNAUTHORIZED', error: 'รหัสผู้ดูแลไม่ถูกต้อง — กรุณาตรวจสอบอีกครั้งหรือติดต่อผู้ดูแลระบบ' } };
   }
-  return null;
+  return { actor: SHARED_TOKEN_ACTOR };
 }
 
-// แปลง param ที่เป็น JSON string (object/array ผ่าน GET ได้) — throw เป็นข้อความไทยให้ router ครอบเป็น {ok:false}
+// ---------- AuditLog (ชีตเดียวกับโปรเจกต์หลัก ดู appendAuditEvent_ ใน apps/main/Security.gs) ----------
+
+const ADMIN_AUDIT_SHEET = 'AuditLog';
+const ADMIN_AUDIT_VALUE_MAX = 5000;
+const ADMIN_AUTH_FAILURE_WINDOW_SECONDS = 600;
+
+function adminAuditSheet_() {
+  const ss = SpreadsheetApp.openById(adminSpreadsheetId_());
+  let sheet = ss.getSheetByName(ADMIN_AUDIT_SHEET);
+  if (!sheet) {
+    sheet = ss.insertSheet(ADMIN_AUDIT_SHEET);
+    sheet.getRange(1, 1, 2, 7).setValues([
+      ['ประวัติการเปลี่ยนแปลงระบบลา', '', '', '', '', '', ''],
+      ['เวลา', 'Request ID', 'ผู้ดำเนินการ', 'การกระทำ', 'รายการ', 'ก่อน', 'หลัง'],
+    ]);
+    sheet.hideSheet();
+  }
+  return sheet;
+}
+
+/** before/after เป็น object (จดเป็น JSON จึงไม่ถูกตีความเป็นสูตร) หรือ null เมื่อเป็นการเพิ่ม/ลบ */
+function appendAdminAudit_(actor, action, entity, before, after, requestId) {
+  const encode = value => (value ? JSON.stringify(value).substring(0, ADMIN_AUDIT_VALUE_MAX) : '');
+  adminAuditSheet_().appendRow(adminSheetRow_([
+    new Date(), String(requestId || ''), actor.id, 'admin.' + action, entity, encode(before), encode(after),
+  ]));
+}
+
+/** จับคู่ค่าของแถวกับชื่อคอลัมน์ ให้อ่าน AuditLog ได้โดยไม่ต้องเปิดชีตต้นทางเทียบ */
+function auditRow_(columns, values) {
+  return columns.reduce((record, column, i) => Object.assign(record, { [column]: String(values[i] == null ? '' : values[i]) }), {});
+}
+
+/**
+ * จดการเข้าหน้าผู้ดูแลที่ไม่ผ่าน — userId ว่าง = รหัสกลางผิด (ห้ามจดรหัสที่พิมพ์มา)
+ * จดเฉพาะครั้งแรกของช่วง และครั้งที่ 5, 50, 500... เพื่อไม่ให้คนเดารหัสทำให้ชีตบวม
+ * แถว login.alert ถูกโปรเจกต์หลักอ่านไปแจ้งผู้ดูแลทาง LINE (โปรเจกต์นี้ไม่มีสิทธิ์ส่ง LINE)
+ */
+function recordAdminAuthFailure_(userId) {
+  try {
+    const cache = CacheService.getScriptCache();
+    const key = 'adminfail_' + (userId || 'token');
+    const attempts = (Number(cache.get(key)) || 0) + 1;
+    cache.put(key, String(attempts), ADMIN_AUTH_FAILURE_WINDOW_SECONDS);
+    const alert = /^50*$/.test(String(attempts));
+    if (attempts !== 1 && !alert) return;
+    appendAdminAudit_({ id: userId || 'unknown' }, alert ? 'login.alert' : 'login.failed', 'webapp', null,
+      { via: userId ? 'line' : 'token', attempts: attempts });
+  } catch (err) {
+    console.error('จดการเข้าระบบผู้ดูแลที่ไม่ผ่านไม่สำเร็จ: ' + err); // ห้ามกระทบผลการตรวจสิทธิ์
+  }
+}
+
+// แปลง param ที่เป็น JSON string (object/array) — throw เป็นข้อความไทยให้ router ครอบเป็น {ok:false}
 function parseJsonParam_(raw, shape) {
   const text = String(raw || '');
   if (!text) throw new Error('ขาดข้อมูล (พารามิเตอร์ data)');
@@ -333,45 +341,46 @@ function withOk_(result) {
 }
 
 // แผนที่ action → adapter: แปลง HTTP payload เป็น signature ของ api_*
+// คำสั่งที่เขียนข้อมูลต้องรับ actor และเรียก appendAdminAudit_ ทุกตัว (มี test บังคับ)
 const ADMIN_API = {
   get_overview: () => api_getOverview_(),
   get_settings: () => withOk_({ settings: api_getSettings() }),
   // validateSettings_ ตอบ {ok:false, errors:[...]} — พับเป็น error เดียวให้ client แสดงตรงๆ
-  save_settings: p => {
-    const r = api_saveSettings(parseJsonParam_(p.data, 'object'));
+  save_settings: (p, actor) => {
+    const r = api_saveSettings(parseJsonParam_(p.data, 'object'), actor);
     return r.ok ? r : { ok: false, error: (r.errors || []).join(' · ') || 'บันทึกไม่สำเร็จ' };
   },
   get_holidays: () => withOk_({ holidays: api_getHolidays() }),
-  add_holiday: p => api_addHoliday(p.date, p.name, p.type),
-  delete_holiday: p => api_deleteHoliday(p.row, p.version),
+  add_holiday: (p, actor) => api_addHoliday(p.date, p.name, p.type, actor),
+  delete_holiday: (p, actor) => api_deleteHoliday(p.row, p.version, actor),
   // รองรับ client รุ่นเดิมที่ยังส่ง limit และ client ใหม่ที่ส่ง page/pageSize
   get_logs: p => withOk_(api_getLogsPage(p.page, p.pageSize || p.limit)),
   get_leave_report: p => api_getLeaveReport(p.year, p.month),
   get_balances: () => withOk_(api_getBalances()),
-  add_balance: p => api_addBalance(p.yearBE, p.name, p.leaveType, p.carryIn, p.usedExtra, p.reason, p.requestId),
-  update_balance: p => api_updateBalance(p.row, p.version, p.yearBE, p.name, p.leaveType, p.carryIn, p.usedExtra, p.reason),
-  delete_balance: p => api_deleteBalance(p.row, p.version),
+  add_balance: (p, actor) => api_addBalance(p.yearBE, p.name, p.leaveType, p.carryIn, p.usedExtra, p.reason, p.requestId, actor),
+  update_balance: (p, actor) => api_updateBalance(p.row, p.version, p.yearBE, p.name, p.leaveType, p.carryIn, p.usedExtra, p.reason, actor),
+  delete_balance: (p, actor) => api_deleteBalance(p.row, p.version, actor),
   get_quota_profiles: () => withOk_(api_getQuotaProfiles()),
-  add_quota_profile: p => api_addQuotaProfile(p.yearBE, p.employmentType, p.leaveType, p.quota, p.note),
-  update_quota_profile: p => api_updateQuotaProfile(p.row, p.version, p.yearBE, p.employmentType, p.leaveType, p.quota, p.note),
-  delete_quota_profile: p => api_deleteQuotaProfile(p.row, p.version),
-  set_staff_position: p => api_setStaffPosition(p.staffKey, p.position),
-  set_staff_employment_type: p => api_setStaffEmploymentType(p.staffKey, p.employmentType),
-  approve_staff_binding: p => api_reviewStaffBinding_(p.row, p.version, 'APPROVE', p.reason),
-  reject_staff_binding: p => api_reviewStaffBinding_(p.row, p.version, 'REJECT', p.reason),
+  add_quota_profile: (p, actor) => api_addQuotaProfile(p.yearBE, p.employmentType, p.leaveType, p.quota, p.note, actor),
+  update_quota_profile: (p, actor) => api_updateQuotaProfile(p.row, p.version, p.yearBE, p.employmentType, p.leaveType, p.quota, p.note, actor),
+  delete_quota_profile: (p, actor) => api_deleteQuotaProfile(p.row, p.version, actor),
+  set_staff_position: (p, actor) => api_setStaffPosition(p.staffKey, p.position, actor),
+  set_staff_employment_type: (p, actor) => api_setStaffEmploymentType(p.staffKey, p.employmentType, actor),
+  approve_staff_binding: (p, actor) => api_reviewStaffBinding_(p.row, p.version, 'APPROVE', p.reason, actor),
+  reject_staff_binding: (p, actor) => api_reviewStaffBinding_(p.row, p.version, 'REJECT', p.reason, actor),
   get_approvers: () => api_getApprovers_(),
-  save_approvers: p => api_saveApprovers_(parseJsonParam_(p.data, 'array'), p.version),
+  save_approvers: (p, actor) => api_saveApprovers_(parseJsonParam_(p.data, 'array'), p.version, actor),
 };
 
 function handleAdminApiRequest_(params) {
-  // admin_login คือการล็อกอินเอง — ไม่ต้องผ่านด่าน requireAdminToken_ (ตรวจภายในแล้ว)
+  // admin_login คือการล็อกอินเอง — ไม่ต้องผ่านด่าน authenticateAdmin_ (ตรวจภายในแล้ว)
   if (params.apiAction === 'admin_login') return api_adminLogin_(params);
-  const authError = requireAdminToken_(params);
-  if (authError) return authError;
+  const auth = authenticateAdmin_(params);
+  if (auth.error) return auth.error;
   const handler = ADMIN_API[params.apiAction];
   if (!handler) return { ok: false, error: 'ไม่รู้จัก action: ' + params.apiAction };
   try {
-    return handler(params);
+    return handler(params, auth.actor);
   } catch (err) {
     const publicError = publicAdminApiError_(err);
     console.error('Admin API ' + String(params.apiAction || '') + ' failed: ' + String(err && (err.stack || err)));
@@ -424,6 +433,14 @@ function requireCurrentRow_(sheet, rowNumber, width, expectedVersion) {
     throw new Error('รายการนี้ถูกแก้ไขโดยผู้อื่นแล้ว กรุณาโหลดข้อมูลใหม่ก่อนบันทึก');
   }
   return row;
+}
+
+/** ลบแถวที่ยังตรงกับ version ที่ผู้ใช้เห็น พร้อมจดค่าที่หายไป — ต้องเรียกภายใน withAdminWriteLock_ */
+function deleteAuditedRow_(sheet, rowNumber, version, columns, actor, action, entity) {
+  const row = requireCurrentRow_(sheet, rowNumber, columns.length, version);
+  const before = auditRow_(columns, sheet.getRange(row, 1, 1, columns.length).getDisplayValues()[0]);
+  sheet.deleteRow(row);
+  appendAdminAudit_(actor, action, entity, before, null);
 }
 
 function withAdminWriteLock_(callback) {
@@ -557,7 +574,7 @@ function formatSettingValueForSave_(key, value) {
   return value;
 }
 
-function api_saveSettings(newSettings) {
+function api_saveSettings(newSettings, actor) {
   const sheet = getSheet_('Settings');
   return withAdminWriteLock_(function () {
     const currentSettings = api_getSettings();
@@ -575,24 +592,34 @@ function api_saveSettings(newSettings) {
       const valueRange = sheet.getRange(3, 2, rowCount, 1);
       const currentValues = valueRange.getValues();
       const currentFormulas = valueRange.getFormulas();
-      const values = keys.map(([key], i) => {
+      valueRange.setValues(keys.map(([key], i) => {
         const k = String(key).trim();
         if (k) existingKeys.add(k);
         if (k && Object.prototype.hasOwnProperty.call(newSettings, k)) {
-          return [formatSettingValueForSave_(k, newSettings[k])];
+          return [adminSheetText_(formatSettingValueForSave_(k, newSettings[k]))];
         }
         // รักษาชนิด Date/Number และสูตรของค่าที่หน้า admin ไม่ได้แก้
-        return [currentFormulas[i][0] || currentValues[i][0]];
-      });
-      valueRange.setValues(values);
+        return [currentFormulas[i][0] || adminSheetText_(currentValues[i][0])];
+      }));
     }
     Object.keys(newSettings).forEach(rawKey => {
       const k = String(rawKey || '').trim();
       if (!k || k.indexOf('_') === 0 || existingKeys.has(k)) return;
       if (!Object.prototype.hasOwnProperty.call(ADMIN_SETTING_DESCRIPTIONS, k)) return;
-      sheet.appendRow([k, formatSettingValueForSave_(k, newSettings[rawKey]), ADMIN_SETTING_DESCRIPTIONS[k]]);
+      sheet.appendRow(adminSheetRow_([k, formatSettingValueForSave_(k, newSettings[rawKey]), ADMIN_SETTING_DESCRIPTIONS[k]]));
       existingKeys.add(k);
     });
+    // จดเฉพาะคีย์ที่เขียนลงชีตจริงและค่าเปลี่ยน — หน้าเว็บส่งมาทั้งฟอร์มทุกครั้ง
+    const before = {};
+    const after = {};
+    Object.keys(newSettings).filter(k => existingKeys.has(k)).forEach(k => {
+      const oldValue = String(currentSettings[k] == null ? '' : currentSettings[k]).trim();
+      const newValue = String(newSettings[k] == null ? '' : newSettings[k]).trim();
+      if (oldValue === newValue) return;
+      before[k] = oldValue;
+      after[k] = newValue;
+    });
+    if (Object.keys(after).length) appendAdminAudit_(actor, 'save_settings', 'Settings', before, after);
     return { ok: true };
   });
 }
@@ -617,7 +644,9 @@ function api_getHolidays() {
     .filter(h => h.date);
 }
 
-function api_addHoliday(date, name, type) {
+const HOLIDAY_AUDIT_COLUMNS = ['date', 'name', 'type'];
+
+function api_addHoliday(date, name, type, actor) {
   if (!isValidDateInput_(date)) {
     return { ok: false, error: 'วันที่ไม่ถูกต้อง กรุณาเลือกวันที่จริงในรูปแบบ yyyy-MM-dd' };
   }
@@ -634,15 +663,17 @@ function api_addHoliday(date, name, type) {
     if (dates.some(value => String(value).trim() === String(date).trim())) {
       throw new Error('วันที่นี้มีอยู่ในรายการวันหยุดแล้ว กรุณาแก้ไขรายการเดิม');
     }
-    sheet.appendRow([String(date).trim(), String(name).trim(), type]);
+    const values = [String(date).trim(), String(name).trim(), type];
+    sheet.appendRow(adminSheetRow_(values));
+    appendAdminAudit_(actor, 'add_holiday', 'Holidays', null, auditRow_(HOLIDAY_AUDIT_COLUMNS, values));
   });
   return { ok: true };
 }
 
-function api_deleteHoliday(rowNumber, version) {
+function api_deleteHoliday(rowNumber, version, actor) {
   const sheet = getSheet_('Holidays');
   withAdminWriteLock_(function () {
-    sheet.deleteRow(requireCurrentRow_(sheet, rowNumber, 3, version));
+    deleteAuditedRow_(sheet, rowNumber, version, HOLIDAY_AUDIT_COLUMNS, actor, 'delete_holiday', 'Holidays');
   });
   return { ok: true };
 }
@@ -959,7 +990,9 @@ function api_getBalances() {
   };
 }
 
-function api_addBalance(yearBE, name, leaveType, carryIn, usedExtra, reason, requestId) {
+const BALANCE_AUDIT_COLUMNS = ['yearBE', 'name', 'leaveType', 'carryIn', 'usedExtra', 'reason', 'recordedAt', 'requestId', 'actor'];
+
+function api_addBalance(yearBE, name, leaveType, carryIn, usedExtra, reason, requestId, actor) {
   const id = String(requestId || '').trim();
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id)) {
     return { ok: false, error: 'รหัสคำขอไม่ถูกต้อง กรุณาโหลดหน้าใหม่แล้วลองอีกครั้ง' };
@@ -980,12 +1013,14 @@ function api_addBalance(yearBE, name, leaveType, carryIn, usedExtra, reason, req
       }
       return { ok: true, duplicate: true, requestId: id };
     }
-    sheet.appendRow(balanceRowValues_(yearBE, name, leaveType, carryIn, usedExtra, reason, id, 'ผู้ดูแลระบบ'));
+    const values = balanceRowValues_(yearBE, name, leaveType, carryIn, usedExtra, reason, id, actor.label);
+    sheet.appendRow(adminSheetRow_(values));
+    appendAdminAudit_(actor, 'add_balance', 'LeaveBalances', null, auditRow_(BALANCE_AUDIT_COLUMNS, values), id);
     return { ok: true, requestId: id };
   });
 }
 
-function api_updateBalance(rowNumber, version, yearBE, name, leaveType, carryIn, usedExtra, reason) {
+function api_updateBalance(rowNumber, version, yearBE, name, leaveType, carryIn, usedExtra, reason, actor) {
   const err = validateBalanceInput_(yearBE, name, leaveType, carryIn, usedExtra, reason);
   if (err) return { ok: false, error: err };
   const sheet = getSheet_('LeaveBalances');
@@ -994,16 +1029,19 @@ function api_updateBalance(rowNumber, version, yearBE, name, leaveType, carryIn,
     if (referenceError) throw new Error(referenceError);
     const row = requireCurrentRow_(sheet, rowNumber, 9, version);
     const existing = sheet.getRange(row, 1, 1, 9).getDisplayValues()[0];
-    sheet.getRange(row, 1, 1, 9).setValues([balanceRowValues_(yearBE, name, leaveType, carryIn, usedExtra,
-      reason, existing[7], existing[8] || 'ผู้ดูแลระบบ')]);
+    // เวลาบันทึกเปลี่ยนเป็นตอนแก้ ช่องผู้บันทึกจึงต้องเป็นผู้แก้ด้วย (ผู้บันทึกเดิมอยู่ใน AuditLog)
+    const values = balanceRowValues_(yearBE, name, leaveType, carryIn, usedExtra, reason, existing[7], actor.label);
+    sheet.getRange(row, 1, 1, 9).setValues([adminSheetRow_(values)]);
+    appendAdminAudit_(actor, 'update_balance', 'LeaveBalances', auditRow_(BALANCE_AUDIT_COLUMNS, existing),
+      auditRow_(BALANCE_AUDIT_COLUMNS, values));
   });
   return { ok: true };
 }
 
-function api_deleteBalance(rowNumber, version) {
+function api_deleteBalance(rowNumber, version, actor) {
   const sheet = getSheet_('LeaveBalances');
   withAdminWriteLock_(function () {
-    sheet.deleteRow(requireCurrentRow_(sheet, rowNumber, 9, version));
+    deleteAuditedRow_(sheet, rowNumber, version, BALANCE_AUDIT_COLUMNS, actor, 'delete_balance', 'LeaveBalances');
   });
   return { ok: true };
 }
@@ -1101,7 +1139,9 @@ function api_getQuotaProfiles() {
   };
 }
 
-function api_addQuotaProfile(yearBE, employmentType, leaveType, quota, note) {
+const QUOTA_AUDIT_COLUMNS = ['yearBE', 'employmentType', 'leaveType', 'quota', 'note'];
+
+function api_addQuotaProfile(yearBE, employmentType, leaveType, quota, note, actor) {
   if (String(note || '').trim().length > 500) return { ok: false, error: 'หมายเหตุยาวเกิน 500 ตัวอักษร' };
   const err = validateQuotaProfileInput_(yearBE, employmentType, leaveType, quota);
   if (err) return { ok: false, error: err };
@@ -1111,12 +1151,13 @@ function api_addQuotaProfile(yearBE, employmentType, leaveType, quota, note) {
     const sheet = getSheet_('QuotaProfiles');
     const values = quotaProfileRowValues_(yearBE, employmentType, leaveType, quota, note);
     requireUniqueQuotaProfile_(sheet, values, 0);
-    sheet.appendRow(values);
+    sheet.appendRow(adminSheetRow_(values));
+    appendAdminAudit_(actor, 'add_quota_profile', 'QuotaProfiles', null, auditRow_(QUOTA_AUDIT_COLUMNS, values));
   });
   return { ok: true };
 }
 
-function api_updateQuotaProfile(rowNumber, version, yearBE, employmentType, leaveType, quota, note) {
+function api_updateQuotaProfile(rowNumber, version, yearBE, employmentType, leaveType, quota, note, actor) {
   if (String(note || '').trim().length > 500) return { ok: false, error: 'หมายเหตุยาวเกิน 500 ตัวอักษร' };
   const err = validateQuotaProfileInput_(yearBE, employmentType, leaveType, quota);
   if (err) return { ok: false, error: err };
@@ -1127,21 +1168,24 @@ function api_updateQuotaProfile(rowNumber, version, yearBE, employmentType, leav
     const row = requireCurrentRow_(sheet, rowNumber, 5, version);
     const values = quotaProfileRowValues_(yearBE, employmentType, leaveType, quota, note);
     requireUniqueQuotaProfile_(sheet, values, row);
-    sheet.getRange(row, 1, 1, 5).setValues([values]);
+    const existing = sheet.getRange(row, 1, 1, 5).getDisplayValues()[0];
+    sheet.getRange(row, 1, 1, 5).setValues([adminSheetRow_(values)]);
+    appendAdminAudit_(actor, 'update_quota_profile', 'QuotaProfiles', auditRow_(QUOTA_AUDIT_COLUMNS, existing),
+      auditRow_(QUOTA_AUDIT_COLUMNS, values));
   });
   return { ok: true };
 }
 
-function api_deleteQuotaProfile(rowNumber, version) {
+function api_deleteQuotaProfile(rowNumber, version, actor) {
   const sheet = getSheet_('QuotaProfiles');
   withAdminWriteLock_(function () {
-    sheet.deleteRow(requireCurrentRow_(sheet, rowNumber, 5, version));
+    deleteAuditedRow_(sheet, rowNumber, version, QUOTA_AUDIT_COLUMNS, actor, 'delete_quota_profile', 'QuotaProfiles');
   });
   return { ok: true };
 }
 
 /** แก้ "ตำแหน่ง" ของเจ้าหน้าที่คนหนึ่ง (คอลัมน์ที่ 5 ของชีต Staff) จากรายการ Settings.position_options */
-function api_setStaffPosition(staffKey, position) {
+function api_setStaffPosition(staffKey, position, actor) {
   const key = String(staffKey || '').trim().replace(/\s+/g, ' ');
   const value = String(position || '').trim();
   if (!key) return { ok: false, error: 'กรุณาระบุชื่อ สกุล' };
@@ -1156,7 +1200,9 @@ function api_setStaffPosition(staffKey, position) {
     for (let i = 0; i < data.length; i++) {
       const rowKey = (String(data[i][1]).trim() + ' ' + String(data[i][2]).trim()).replace(/\s+/g, ' ');
       if (rowKey === key) {
-        sheet.getRange(3 + i, 5).setValue(value);
+        const before = sheet.getRange(3 + i, 5).getDisplayValue();
+        sheet.getRange(3 + i, 5).setValue(adminSheetText_(value));
+        appendAdminAudit_(actor, 'set_staff_position', 'Staff:' + key, { position: before }, { position: value });
         return { ok: true };
       }
     }
@@ -1166,7 +1212,7 @@ function api_setStaffPosition(staffKey, position) {
 
 /** แก้ "ประเภทบุคลากร" ของเจ้าหน้าที่คนหนึ่ง (คอลัมน์ที่ 9 ของชีต Staff) ตาม "ชื่อ สกุล"
  *  ใช้หลัง migration — คนที่ลงทะเบียนไว้ก่อนหน้ายังไม่มีสถานะ ผู้ดูแลเติมให้จากหน้าเว็บ */
-function api_setStaffEmploymentType(staffKey, employmentType) {
+function api_setStaffEmploymentType(staffKey, employmentType, actor) {
   const key = String(staffKey || '').trim().replace(/\s+/g, ' ');
   const type = String(employmentType || '').trim();
   if (!key) return { ok: false, error: 'กรุณาระบุชื่อ สกุล' };
@@ -1181,7 +1227,10 @@ function api_setStaffEmploymentType(staffKey, employmentType) {
     for (let i = 0; i < data.length; i++) {
       const rowKey = (String(data[i][1]).trim() + ' ' + String(data[i][2]).trim()).replace(/\s+/g, ' ');
       if (rowKey === key) {
-        sheet.getRange(3 + i, 9).setValue(type);
+        const before = sheet.getRange(3 + i, 9).getDisplayValue();
+        sheet.getRange(3 + i, 9).setValue(adminSheetText_(type));
+        appendAdminAudit_(actor, 'set_staff_employment_type', 'Staff:' + key,
+          { employmentType: before }, { employmentType: type });
         return { ok: true };
       }
     }
@@ -1196,7 +1245,7 @@ function adminStaffRosterComplete_(values) {
 }
 
 /** อนุมัติ/ปฏิเสธการผูก LINE กับ record ในทำเนียบ — ใช้ row version กันผู้ดูแลสองคนเขียนทับกัน */
-function api_reviewStaffBinding_(rowNumber, version, decision, reason) {
+function api_reviewStaffBinding_(rowNumber, version, decision, reason, actor) {
   const action = String(decision || '').toUpperCase();
   const reviewReason = String(reason || '').trim();
   if (!['APPROVE', 'REJECT'].includes(action)) return { ok: false, error: 'คำสั่งตรวจการผูกบัญชีไม่ถูกต้อง' };
@@ -1232,16 +1281,22 @@ function api_reviewStaffBinding_(rowNumber, version, decision, reason) {
       approvedValues[7] = '';
       approvedValues[8] = '';
       approvedValues[9] = '';
-      approvedValues[10] = 'ผู้ดูแลระบบ: ' + reviewReason;
+      approvedValues[10] = actor.label + ': ' + reviewReason;
       approvedValues[11] = Utilities.formatDate(new Date(), 'Asia/Bangkok', 'yyyy-MM-dd HH:mm');
-      sheet.getRange(row, 6, 1, 12).setValues([approvedValues]);
+      sheet.getRange(row, 6, 1, 12).setValues([adminSheetRow_(approvedValues)]);
     } else {
       sheet.getRange(row, 6, 1, 3).setValues([['', '', '']]);
-      sheet.getRange(row, 12, 1, 6).setValues([[
-        'REJECTED', '', '', '', 'ผู้ดูแลระบบ: ' + reviewReason,
+      sheet.getRange(row, 12, 1, 6).setValues([adminSheetRow_([
+        'REJECTED', '', '', '', actor.label + ': ' + reviewReason,
         Utilities.formatDate(new Date(), 'Asia/Bangkok', 'yyyy-MM-dd HH:mm'),
-      ]]);
+      ])]);
     }
+    const staffKey = (values[1] + ' ' + values[2]).trim().replace(/\s+/g, ' ');
+    appendAdminAudit_(actor, action === 'APPROVE' ? 'approve_staff_binding' : 'reject_staff_binding', 'Staff:' + staffKey,
+      { employmentStatus: values[10], bindingStatus: values[11], lineUserId: values[5], pendingLineUserId: values[12] },
+      action === 'APPROVE'
+        ? { employmentStatus: 'ACTIVE', bindingStatus: 'APPROVED', lineUserId: candidateId, reason: reviewReason }
+        : { employmentStatus: values[10], bindingStatus: 'REJECTED', lineUserId: '', reason: reviewReason });
     SpreadsheetApp.flush();
     return { ok: true, status: action === 'APPROVE' ? 'APPROVED' : 'REJECTED' };
   });
@@ -1325,7 +1380,7 @@ function api_getApprovers_() {
 
 /** บันทึกตารางผู้อนุมัติทั้งตาราง (replace แถว 3 ลงไป) — เลี่ยงการ track เลขแถวรายแถว
  *  ตารางเล็ก (หลักสิบแถว) validate ครบทุกแถวก่อนเขียน แถวไหนพังจะไม่มีอะไรถูกแตะเลย */
-function api_saveApprovers_(rows, expectedVersion) {
+function api_saveApprovers_(rows, expectedVersion, actor) {
   if (!Array.isArray(rows) || rows.length > 50) {
     return { ok: false, error: 'รายการต้องเป็น array ไม่เกิน 50 แถว' };
   }
@@ -1361,7 +1416,21 @@ function api_saveApprovers_(rows, expectedVersion) {
       throw new Error('ตารางผู้อนุมัติถูกแก้ไขโดยผู้อื่นแล้ว กรุณาโหลดข้อมูลใหม่ก่อนบันทึก');
     }
     if (lastRow >= 3) sheet.getRange(3, 1, lastRow - 2, 3).clearContent();
-    if (values.length) sheet.getRange(3, 1, values.length, 3).setValues(values);
+    if (values.length) sheet.getRange(3, 1, values.length, 3).setValues(values.map(adminSheetRow_));
+    // เขียนทับทั้งตาราง แต่จดเฉพาะกลุ่มงานที่เพิ่ม/ลบ/เปลี่ยน
+    const byGroup = table => table.reduce((all, row) => (String(row[0]).trim() || String(row[1]).trim()
+      ? Object.assign(all, { [String(row[0]).trim()]: { names: String(row[1]).trim(),
+        forward: String(row[2]).trim().toUpperCase() === 'TRUE' } }) : all), {});
+    const before = byGroup(current);
+    const after = byGroup(values);
+    Object.keys(before).forEach(group => {
+      if (JSON.stringify(before[group]) !== JSON.stringify(after[group])) return;
+      delete before[group];
+      delete after[group];
+    });
+    if (Object.keys(before).length || Object.keys(after).length) {
+      appendAdminAudit_(actor, 'save_approvers', 'Approvers', before, after);
+    }
     return { ok: true };
   });
 }
