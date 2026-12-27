@@ -2,7 +2,7 @@
  * จุดเข้าเดียวของ deployment นี้ รับ 2 อย่าง (แยกเส้นทางด้วยโครงสร้าง body):
  * 1. Webhook จาก LINE — เดิมใช้แค่จับ Group ID ตอนติดตั้ง ตอนนี้เพิ่มรองรับปุ่มอนุมัติใบลา (postback)
  *    ดังนั้น deployment นี้ต้องค้างไว้ถาวรแล้ว (ไม่ใช่จับ Group ID แล้วปิดตามคำแนะนำเดิม)
- * 2. API จากหน้าเว็บโดยตรง (LIFF, ตารางงาน และหน้าผู้ดูแล)
+ * 2. API จากหน้าเว็บโดยตรง (LIFF, ตารางงาน และหน้าผู้ดูแล) — POST เท่านั้น
  *
  * ข้อจำกัด: Apps Script อ่าน X-Line-Signature ไม่ได้ จึงปฏิเสธ LINE webhook โดยค่าเริ่มต้น
  * ต้องเปิด ALLOW_UNSIGNED_LINE_WEBHOOK=TRUE อย่างชัดเจนจึงจะใช้ปุ่มอนุมัติและจับคู่กลุ่มได้:
@@ -25,13 +25,9 @@
 function doGet(e) {
   const params = (e && e.parameter) || {};
   if (params.apiAction) {
-    const result = handleApiRequest_(params); // รูปทรงเดียวกับ body ของ POST จึงใช้ router เดิมได้เลย
-    if (params.callback && /^[A-Za-z0-9_.]{1,64}$/.test(params.callback)) {
-      return ContentService
-        .createTextOutput(params.callback + '(' + JSON.stringify(result) + ');')
-        .setMimeType(ContentService.MimeType.JAVASCRIPT);
-    }
-    return jsonOutput_(result);
+    // API รับเฉพาะ POST: ข้อมูลรับรองใน URL ค้างในประวัติเบราว์เซอร์และ log ได้
+    return jsonOutput_({ ok: false, code: 'METHOD_NOT_ALLOWED',
+      error: 'หน้านี้เป็นรุ่นเก่า กรุณาปิดแล้วเปิดใหม่อีกครั้ง' });
   }
   // คนเปิด URL นี้ด้วย browser เอง (ไม่ได้ส่ง apiAction) — อธิบายว่า endpoint นี้คืออะไร
   return HtmlService.createHtmlOutput(

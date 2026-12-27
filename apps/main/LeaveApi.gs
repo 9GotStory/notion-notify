@@ -1,7 +1,7 @@
 /** API รับคำขอจากหน้า LIFF (apiAction): session/bind/submit/myLeaves/cancel/update/calendar
  *  + ตรวจ LINE access token กับ api.line.me จริงทุกคำขอ */
 
-// ---------- ช่องทางเข้า API จาก LIFF (ผ่าน doGet/doPost ใน Webhook.gs) ----------
+// ---------- ช่องทางเข้า API จาก LIFF (ผ่าน doPost ใน Webhook.gs) ----------
 
 function handleApiRequest_(body) {
   try {

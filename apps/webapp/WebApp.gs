@@ -23,14 +23,9 @@ const REPORT_DATA_SOURCE_CACHE_ = {};
 function doGet(e) {
   const params = (e && e.parameter) || {};
   if (params.apiAction) {
-    const result = handleAdminApiRequest_(params);
-    // JSONP สำรองกรณี CORS โดนบล็อก — รูปแบบเดียวกับ Webhook.gs ของโปรเจกต์หลัก
-    if (params.callback && /^[A-Za-z0-9_.]{1,64}$/.test(params.callback)) {
-      return ContentService
-        .createTextOutput(params.callback + '(' + JSON.stringify(result) + ');')
-        .setMimeType(ContentService.MimeType.JAVASCRIPT);
-    }
-    return jsonOutput_(result);
+    // API รับเฉพาะ POST: ข้อมูลรับรองใน URL ค้างในประวัติเบราว์เซอร์และ log ได้
+    return jsonOutput_({ ok: false, code: 'METHOD_NOT_ALLOWED',
+      error: 'หน้านี้เป็นรุ่นเก่า กรุณาปิดแล้วเปิดใหม่อีกครั้ง' });
   }
   // เปิดด้วย browser เอง — หน้า UI ย้ายไป GitHub Pages แล้ว พาตามไป (ลิงก์ที่คน bookmark ไว้ไม่ตาย)
   return HtmlService.createHtmlOutput(
@@ -40,7 +35,7 @@ function doGet(e) {
     '<body style="font-family:sans-serif;padding:48px 24px;text-align:center;color:#333;line-height:1.8">' +
     '<p style="font-size:16px;font-weight:600">หน้าตั้งค่าย้ายไปที่ใหม่แล้ว — กำลังพาไป</p>' +
     '<p style="font-size:14px"><a href="' + ADMIN_PAGE_URL + '" style="color:#0F6E56">' + ADMIN_PAGE_URL + '</a></p>' +
-    '<p style="font-size:12px;color:#999">URL นี้เป็น endpoint ของ API (เรียกพร้อม apiAction + token)</p>' +
+    '<p style="font-size:12px;color:#999">URL นี้เป็น endpoint ของ API (รับคำขอแบบ POST จากหน้าเว็บเท่านั้น)</p>' +
     '</body></html>'
   );
 }
@@ -321,7 +316,7 @@ function recordAdminAuthFailure_(userId) {
   }
 }
 
-// แปลง param ที่เป็น JSON string (object/array ผ่าน GET ได้) — throw เป็นข้อความไทยให้ router ครอบเป็น {ok:false}
+// แปลง param ที่เป็น JSON string (object/array) — throw เป็นข้อความไทยให้ router ครอบเป็น {ok:false}
 function parseJsonParam_(raw, shape) {
   const text = String(raw || '');
   if (!text) throw new Error('ขาดข้อมูล (พารามิเตอร์ data)');

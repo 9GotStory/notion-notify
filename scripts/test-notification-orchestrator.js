@@ -283,6 +283,7 @@ function createNotificationHarness(options) {
         return builder;
       },
     },
+    HtmlService: { createHtmlOutput: html => ({ html, setTitle() { return this; } }) },
     ContentService: {
       MimeType: { JSON: 'application/json', JAVASCRIPT: 'application/javascript' },
       createTextOutput(text) {
@@ -902,4 +903,37 @@ runScenario('externalTextIsNeverStoredAsASheetFormula', () => {
   assert(settings.find(row => row[0] === 'seeded_key')[2] === formula, 'Settings description stored a formula');
   assert(vm.runInContext("claimSecurityEventOnce_('line-webhook', __formula, 60000)", context) === false,
     'escaping broke duplicate event detection');
+});
+
+runScenario('apiCallsInTheUrlAreRefusedWithoutBeingProcessed', () => {
+  ['main', 'webapp'].forEach(project => {
+    const { context } = createNotificationHarness({ now: '2026-08-06T07:00:00+07:00' });
+    context.__handled = 0;
+    // Both projects define doGet, so load the webapp over the main project's copy.
+    if (project === 'webapp') {
+      const source = fs.readFileSync(path.resolve(__dirname, '../apps/webapp/WebApp.gs'), 'utf8');
+      const router = source.slice(source.indexOf('function doGet('), source.indexOf('function adminSpreadsheetId_('));
+      vm.runInContext("ADMIN_PAGE_URL = 'https://example.com/admin/';" + router +
+        'handleAdminApiRequest_ = () => { __handled++; return { ok: true }; };', context);
+    }
+    vm.runInContext('handleApiRequest_ = () => { __handled++; return { ok: true }; };', context);
+    const get = parameter => {
+      context.__event = { parameter };
+      return vm.runInContext('doGet(__event)', context);
+    };
+
+    [{}, { callback: 'steal' }].forEach(extra => {
+      const output = get(Object.assign({ apiAction: 'get_settings', token: 'secret-in-url', accessToken: 'line-in-url' }, extra));
+      const body = JSON.parse(output.text);
+      assert(body.ok === false && body.code === 'METHOD_NOT_ALLOWED' && body.error, project + ' answered ' + output.text);
+      assert(output.mimeType === 'application/json', project + ' still answers as a script');
+      assert(!/in-url/.test(output.text), project + ' echoed a credential');
+    });
+    assert(context.__handled === 0, project + ' processed an API call sent in the URL');
+    assert(/<(div|html)/.test(get({}).html), project + ' lost the page shown in a browser');
+
+    context.__event = { parameter: { token: 'x' }, postData: { contents: JSON.stringify({ apiAction: 'get_settings' }) } };
+    assert(JSON.parse(vm.runInContext('doPost(__event)', context).text).ok === true && context.__handled === 1,
+      project + ' stopped accepting POST');
+  });
 });
