@@ -875,5 +875,32 @@ test('a short shared admin token is refused without blocking LINE admins', () =>
   state.settings.admin_staff = '';
 });
 
+// Must stay last: it inspects every card the scenarios above sent.
+test('leave reasons reach approvers privately and never the group', () => {
+  const alerts = [];
+  context.SpreadsheetApp.getUi = () => ({ alert: message => alerts.push(message) });
+  call('testLeaveCardNow()');
+  assert(/ส่งการ์ดตัวอย่างแล้ว/.test(alerts[0]), 'the sample card was not sent: ' + alerts[0]);
+
+  const cards = state.messages.filter(item => item.message.type === 'flex');
+  const reasonOf = item => {
+    const row = item.message.contents.body.contents[1].contents.find(line => line.contents[0].text === 'เหตุผล:');
+    return row ? row.contents[1].text : null;
+  };
+  const isNotice = item => item.message.contents.header.contents[0].text === 'แจ้งการลา';
+  const group = cards.filter(item => item.target === 'group-main');
+  const approvals = group.filter(item => !isNotice(item));
+  const notices = group.filter(isNotice);
+  assert(approvals.length > 1 && notices.length, 'the scenarios no longer send both kinds of group card');
+  assert(approvals.every(item => reasonOf(item) === 'ไม่แสดงในกลุ่ม'), 'a group approval card shows: ' +
+    approvals.map(reasonOf).join(' | '));
+  assert(notices.every(item => reasonOf(item) === null), 'a group notice shows: ' + notices.map(reasonOf).join(' | '));
+  assert(cards.some(item => item.target !== 'group-main' && reasonOf(item) === 'ทดสอบระบบ'),
+    'private approval cards lost the reason');
+  const groupText = JSON.stringify(state.messages.filter(item => item.target === 'group-main'));
+  ['ทดสอบระบบ', 'แก้ไขแล้ว', 'แก้ไขเหตุผลขอลา', 'เลื่อนวัน', 'ป่วยจริง'].forEach(reason =>
+    assert(!groupText.includes(reason), 'the group received a leave reason: ' + reason));
+});
+
 console.log('Synthetic leave E2E: ' + passed + ' passed, ' + failed + ' failed');
 if (failed) process.exitCode = 1;

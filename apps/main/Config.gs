@@ -715,11 +715,10 @@ function testLeaveCardNow() {
       leaveType: 'ลากิจ',
       start: bangkokTodayStr_(),
       end: bangkokTodayStr_(),
-      reason: 'ไปต่อด่านที่ว่าการอำเภอ (ข้อมูลตัวอย่าง)',
       status: LEAVE_STATUS.pendingApprover,
       workDays: 1,
     };
-    const bubble = buildLeaveApprovalBubble_(samplePage);
+    const bubble = buildLeaveGroupApprovalBubble_(samplePage);
     sendLineMessage_(settings.line_group_id, {
       type: 'flex',
       altText: '🧪 การ์ดขออนุมัติใบลา (ตัวอย่าง) — ' + samplePage.fullName,

@@ -823,9 +823,11 @@ function testBuildLeaveNoticeBubble_() {
   const footerText = JSON.stringify(bubble.footer);
   assertFalse_(footerText.indexOf('postback') !== -1);
   assertFalse_(footerText.indexOf('"button"') !== -1);
-  // เนื้อหาใบลายังครบเหมือนการ์ดขออนุมัติ (ชื่อเต็มอยู่ใน header, รายละเอียดอยู่ใน body)
+  // เนื้อหาใบลาเหมือนการ์ดขออนุมัติ (ชื่อเต็มอยู่ใน header, รายละเอียดอยู่ใน body) ยกเว้นเหตุผลการลา
   assertContains_(JSON.stringify(bubble), createTestLeave_().fullName);
   assertContains_(JSON.stringify(bubble.body), 'ลากิจ');
+  assertFalse_(JSON.stringify(bubble).indexOf('เหตุผล:') !== -1);
+  assertFalse_(JSON.stringify(bubble).indexOf(createTestLeave_().reason) !== -1);
 }
 
 function testComputeWorkDays_() {
@@ -1249,6 +1251,10 @@ function testBuildLeaveApprovalBubble_() {
     Object.assign({}, createTestLeave_(), { systemNote: note })));
   assertContains_(privateCardText, 'แจ้งล่วงหน้าไม่ถึง 3 วันทำการ');
   assertFalse_(groupCardText.indexOf('แจ้งล่วงหน้าไม่ถึง 3 วันทำการ') !== -1);
+  // เหตุผลการลาอาจเป็นข้อมูลสุขภาพ — การ์ดกลุ่มต้องไม่มี แต่ต้องบอกผู้อนุมัติว่าถูกซ่อนไว้
+  assertContains_(privateCardText, 'ไปต่อด่านที่ว่าการอำเภอ');
+  assertFalse_(groupCardText.indexOf('ไปต่อด่านที่ว่าการอำเภอ') !== -1);
+  assertContains_(groupCardText, GROUP_LEAVE_REASON_TEXT);
   assertContains_(groupCardText, 'ยอดปีงบประมาณ'); // ตัดเฉพาะคำเตือนที่รกกลุ่ม ไม่ตัดยอดสิทธิ์
 }
 

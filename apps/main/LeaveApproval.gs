@@ -186,8 +186,12 @@ function findLeaveByRequestId_(leaveDatabaseId, requestId) {
 
 // ---------- การ์ดขออนุมัติ (Flex) ----------
 
-/** สร้างการ์ดขออนุมัติจากข้อมูลหน้า Notion ล้วนๆ — ใช้ได้ทั้งขั้นหัวหน้าและขั้นส่งต่อ ผอ. */
-function buildLeaveApprovalBubble_(leavePage) {
+/**
+ * สร้างการ์ดขออนุมัติจากข้อมูลหน้า Notion ล้วนๆ — ใช้ได้ทั้งขั้นหัวหน้าและขั้นส่งต่อ ผอ.
+ * แสดงเหตุผลการลา จึงส่งได้เฉพาะแชทส่วนตัว — เข้ากลุ่มให้ใช้ leaveGroupApprovalMessage_
+ * @param {string} [reasonText] ข้อความช่องเหตุผล (ว่าง = ไม่มีบรรทัดนี้)
+ */
+function buildLeaveApprovalBubble_(leavePage, reasonText = leavePage.reason || '—') {
   const dateLabel = leaveDateLabel_(leavePage.start, leavePage.end);
   const quotaDays = leaveQuotaDays_(leavePage);
   const fields = [
@@ -198,7 +202,7 @@ function buildLeaveApprovalBubble_(leavePage) {
     { label: 'วันทำการ', value: workDaysLabel_(leavePage.workDays) },
     { label: 'วันใช้สิทธิ์', value: usesCalendarDayQuota_(leavePage.leaveType)
       ? quotaDaysLabel_(leavePage.leaveType, quotaDays) : '' },
-    { label: 'เหตุผล', value: leavePage.reason || '—' },
+    { label: 'เหตุผล', value: reasonText },
     { label: 'ผู้ปฏิบัติงานแทน', value: leavePage.substitute ? leavePage.substitute.name : '' },
     { label: 'ตรวจสอบสิทธิ์', value: leavePage.systemNote || '' },
   ].filter(f => f.value);
@@ -267,10 +271,13 @@ function groupLeaveSystemNote_(systemNote) {
     .join('\n').trim();
 }
 
-function buildLeaveGroupApprovalBubble_(leavePage) {
+const GROUP_LEAVE_REASON_TEXT = 'ไม่แสดงในกลุ่ม';
+
+/** การ์ดสำหรับกลุ่ม — ซ่อนเหตุผลการลาเสมอ เพราะอาจเป็นข้อมูลสุขภาพและทุกคนในกลุ่มเห็น */
+function buildLeaveGroupApprovalBubble_(leavePage, reasonText = GROUP_LEAVE_REASON_TEXT) {
   return buildLeaveApprovalBubble_(Object.assign({}, leavePage, {
     systemNote: groupLeaveSystemNote_(leavePage && leavePage.systemNote),
-  }));
+  }), reasonText);
 }
 
 /** ห่อการ์ดขออนุมัติเป็น flex message — LINE ไม่รับ bubble เปล่าๆ ใน messages */
@@ -286,9 +293,9 @@ function leaveGroupApprovalMessage_(leavePage) {
   return leaveApprovalMessage_(leavePage, buildLeaveGroupApprovalBubble_(leavePage));
 }
 
-/** การ์ด "แจ้งลา" สำหรับโหมดปิดการอนุมัติ — เหมือนการ์ดขออนุมัติแต่ไม่มีปุ่ม (เป็นการแจ้งเพื่อทราบ) */
+/** การ์ด "แจ้งลา" สำหรับโหมดปิดการอนุมัติ — เหมือนการ์ดขออนุมัติของกลุ่มแต่ไม่มีปุ่มและไม่มีช่องเหตุผล (เป็นการแจ้งเพื่อทราบ) */
 function buildLeaveNoticeBubble_(leavePage) {
-  const bubble = buildLeaveGroupApprovalBubble_(leavePage);
+  const bubble = buildLeaveGroupApprovalBubble_(leavePage, '');
   bubble.header.contents[0].text = 'แจ้งการลา';
   bubble.footer = {
     type: 'box',
@@ -339,7 +346,7 @@ function sendLineMulticast_(userIds, messageObj) {
 
 /**
  * push การ์ดขออนุมัติหาผู้อนุมัติรายคน — ถ้าพัง (ยังไม่แอดบอท/บล็อก) ให้ fallback เข้ากลุ่มหลัก
- * (ใช้กับการ์ดขออนุมัติเท่านั้น เพราะเป็นข้อมูลที่หน่วยงานเห็นได้อยู่แล้วผ่านข้อความเช้า)
+ * (ใช้กับการ์ดขออนุมัติเท่านั้น โดยการ์ดกลุ่มซ่อนเหตุผลการลาไว้)
  */
 function pushApproverCardWithFallback_(userIds, messageObj, leavePage) {
   try {
