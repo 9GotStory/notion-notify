@@ -233,7 +233,7 @@ function checkAdminStaffUxContracts() {
     'position: String(row[4]).trim()',
     'position: s.position',
     'positionOptions: String(settings.position_options',
-    'set_staff_position: p => api_setStaffPosition(p.staffKey, p.position)',
+    'set_staff_position: (p, actor) => api_setStaffPosition(p.staffKey, p.position, actor)',
     'sheet.getRange(3 + i, 5).setValue(value)',
     'function adminStaffRosterComplete_(values)',
     "employmentStatus && employmentStatus !== 'ACTIVE'",

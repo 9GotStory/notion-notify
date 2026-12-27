@@ -246,10 +246,18 @@ function makeFakeAdminSheet(initialRows, initialFormulas) {
     getLastRow() {
       return rows.length;
     },
-    getRange(startRow, startCol, numRows, numCols) {
+    deleteRow(row) {
+      rows.splice(row - 1, 1);
+      formulas.splice(row - 1, 1);
+    },
+    hideSheet() {},
+    getRange(startRow, startCol, numRows = 1, numCols = 1) {
       const r0 = startRow - 1;
       const c0 = startCol - 1;
       return {
+        getDisplayValue() { return this.getDisplayValues()[0][0]; },
+        setValue(value) { this.setValues([[value]]); },
+        clearContent() { this.setValues(Array.from({ length: numRows }, () => Array(numCols).fill(''))); },
         getDisplayValues() {
           const out = [];
           for (let r = 0; r < numRows; r++) {
@@ -333,6 +341,7 @@ function makeWebappApiHarness(sheetMap) {
 
   let flushCount = 0;
   let locked = false;
+  const cache = new Map();
 
   const ctx = vm.createContext({
     console,
@@ -352,6 +361,9 @@ function makeWebappApiHarness(sheetMap) {
       getScriptProperties() {
         return { getProperty: name => (props.has(name) ? props.get(name) : null) };
       },
+    },
+    CacheService: {
+      getScriptCache: () => ({ get: key => cache.get(key) || null, put: (key, value) => cache.set(key, value) }),
     },
     LockService: {
       getScriptLock() {
@@ -373,6 +385,10 @@ function makeWebappApiHarness(sheetMap) {
           getSheetByName(name) {
             return sheets[name] || null;
           },
+          insertSheet(name) {
+            sheets[name] = makeFakeAdminSheet([]);
+            return sheets[name];
+          },
         };
       },
       flush() {
@@ -392,7 +408,7 @@ function makeWebappApiHarness(sheetMap) {
     return vm.runInContext('handleAdminApiRequest_(__req)', ctx);
   }
 
-  return { ctx, sheets, callApi, getFlushCount: () => flushCount };
+  return { ctx, sheets, callApi, cache, getFlushCount: () => flushCount };
 }
 
 {
@@ -698,6 +714,161 @@ function makeWebappApiHarness(sheetMap) {
     console.log('PASS testAdminOverviewReturnsDynamicTiming');
   }
 }
+
+// ---------- Admin audit trail: who changed what, and who failed to get in ----------
+const AUDIT_STAFF_ROWS = () => [
+  ['นาย', 'สมชาย', 'ดูแล', 'บริหาร', 'นักวิชาการ', 'U-admin', 'Admin', '2026-01-01', 'ข้าราชการ', 'E1', 'ACTIVE', 'APPROVED', '', '', '', '', '', ''],
+  ['นาง', 'สมศรี', 'รอผูก', 'บริหาร', 'นักวิชาการ', '', '', '', 'ข้าราชการ', 'E2', '', 'PENDING', 'U-new', 'New', '2026-01-02', '', '', 'r1'],
+  ['นาย', 'ทั่วไป', 'พนักงาน', 'บริหาร', 'นักวิชาการ', 'U-staff', 'Staff', '2026-01-01', 'ข้าราชการ', 'E3', 'ACTIVE', 'APPROVED', '', '', '', '', '', ''],
+];
+function makeAuditHarness() {
+  const h = makeWebappApiHarness({
+    Settings: makeFakeAdminSheet([
+      ['enabled', 'TRUE', ''], ['notify_time', '08:30', ''], ['notify_lead_hours', '2', ''],
+      ['notify_earliest_time', '04:00', ''], ['notion_database_id', '0123456789abcdef0123456789abcdef', ''],
+      ['line_group_id', 'C0123456789abcdef0123456789abcdef', ''], ['logs_retention_days', '90', ''],
+      ['message_format', 'text', ''], ['admin_staff', 'สมชาย ดูแล', ''], ['leave_type_options', 'ลากิจ,ลาป่วย', ''],
+      ['employment_type_options', 'ข้าราชการ,พนักงานราชการ', ''], ['position_options', 'นักวิชาการ,หัวหน้า', ''],
+    ]),
+    Staff: makeFakeAdminSheet(AUDIT_STAFF_ROWS()),
+    Holidays: makeFakeAdminSheet([['2026-12-05', 'วันพ่อ', 'ราชการปกติ']]),
+    Approvers: makeFakeAdminSheet([['บริหาร', 'สมชาย ดูแล', '']]),
+    LeaveBalances: makeFakeAdminSheet([['2570', 'ทั่วไป พนักงาน', 'ลากิจ', 1, '', 'ยอดเดิมจาก HR', '2026-01-01 08:00', 'old', 'คนเดิม']]),
+    QuotaProfiles: makeFakeAdminSheet([['', 'ข้าราชการ', 'ลากิจ', 45, '']]),
+  });
+  h.ctx.__profiles = { 'line-admin': { userId: 'U-admin' }, 'line-staff': { userId: 'U-staff' } };
+  vm.runInContext(`verifyAdminLineToken_ = token => {
+    if (__profiles[token]) return __profiles[token];
+    const err = new Error('เซสชัน LINE หมดอายุ กรุณาเข้าสู่ระบบใหม่');
+    if (token === 'line-down') err.publicCode = 'LINE_UNAVAILABLE';
+    throw err;
+  }`, h.ctx);
+  h.audit = () => (h.sheets.AuditLog ? h.sheets.AuditLog.rows.slice(2) : []);
+  return h;
+}
+
+{
+  const failures = [];
+  const assert = (cond, msg) => { if (!cond) failures.push(msg); };
+  const requestId = '00000000-0000-4000-8000-000000000001';
+  const find = (h, action, list, row) => h.callApi(action)[list].find(item => item.row === row);
+  // action -> request params, plus the text that must appear in the before / after columns.
+  const cases = {
+    save_settings: h => [{ data: JSON.stringify({ message_format: 'flex', enabled: 'TRUE',
+      _version: h.callApi('get_settings').settings._version }) }, '"message_format":"text"', '"message_format":"flex"'],
+    add_holiday: () => [{ date: '2026-12-10', name: 'วันรัฐธรรมนูญ', type: 'ราชการปกติ' }, '', 'วันรัฐธรรมนูญ'],
+    delete_holiday: h => [find(h, 'get_holidays', 'holidays', 3), 'วันพ่อ', ''],
+    add_balance: () => [{ yearBE: '2570', name: 'ทั่วไป พนักงาน', leaveType: 'ลาป่วย', carryIn: '2', usedExtra: '',
+      reason: 'ปรับตามเอกสาร', requestId }, '', 'ปรับตามเอกสาร'],
+    update_balance: h => [Object.assign(find(h, 'get_balances', 'balances', 3), { carryIn: '3', reason: 'แก้ยอดให้ถูก' }),
+      'ยอดเดิมจาก HR', 'แก้ยอดให้ถูก'],
+    delete_balance: h => [find(h, 'get_balances', 'balances', 3), 'ยอดเดิมจาก HR', ''],
+    add_quota_profile: () => [{ yearBE: '', employmentType: 'พนักงานราชการ', leaveType: 'ลากิจ', quota: '10', note: '' }, '', '10'],
+    update_quota_profile: h => [Object.assign(find(h, 'get_quota_profiles', 'profiles', 3), { quota: '30' }), '45', '30'],
+    delete_quota_profile: h => [find(h, 'get_quota_profiles', 'profiles', 3), '45', ''],
+    set_staff_position: () => [{ staffKey: 'ทั่วไป พนักงาน', position: 'หัวหน้า' }, 'นักวิชาการ', 'หัวหน้า'],
+    set_staff_employment_type: () => [{ staffKey: 'ทั่วไป พนักงาน', employmentType: 'พนักงานราชการ' }, 'ข้าราชการ', 'พนักงานราชการ'],
+    approve_staff_binding: h => [Object.assign(find(h, 'get_quota_profiles', 'staff', 4), { reason: 'ตรวจบัตรแล้ว' }),
+      'PENDING', 'APPROVED'],
+    reject_staff_binding: h => [Object.assign(find(h, 'get_quota_profiles', 'staff', 4), { reason: 'ไม่ใช่เจ้าตัว' }),
+      'PENDING', 'ไม่ใช่เจ้าตัว'],
+    save_approvers: h => [{ version: h.callApi('get_approvers').version,
+      data: JSON.stringify([{ group: 'บริหาร', names: 'ทั่วไป พนักงาน', forward: true }]) }, 'สมชาย ดูแล', 'ทั่วไป พนักงาน'],
+  };
+
+  // A new write action must be added here, and therefore must be audited.
+  const actions = vm.runInContext("Object.keys(ADMIN_API).filter(name => name.indexOf('get_') !== 0)", makeAuditHarness().ctx);
+  assert(Array.from(actions).sort().join() === Object.keys(cases).sort().join(), 'write actions without an audit case: ' + actions);
+
+  Object.keys(cases).forEach(action => {
+    const h = makeAuditHarness();
+    const [params, before, after] = cases[action](h);
+    const res = h.callApi(action, Object.assign({}, params, { token: '', accessToken: 'line-admin' }));
+    const rows = h.audit();
+    assert(res.ok === true, action + ' failed: ' + JSON.stringify(res));
+    assert(rows.length === 1, action + ' wrote ' + rows.length + ' audit rows');
+    if (rows.length !== 1) return;
+    assert(rows[0].length === 7 && rows[0][3] === 'admin.' + action, action + ' has a wrong audit row: ' + rows[0]);
+    assert(/U-admin/.test(rows[0][2]) && /สมชาย ดูแล/.test(rows[0][2]), action + ' did not name the actor: ' + rows[0][2]);
+    assert(before ? rows[0][5].includes(before) : rows[0][5] === '', action + ' before value: ' + rows[0][5]);
+    assert(after ? rows[0][6].includes(after) : rows[0][6] === '', action + ' after value: ' + rows[0][6]);
+  });
+
+  const settingsOnly = makeAuditHarness();
+  settingsOnly.callApi('save_settings', cases.save_settings(settingsOnly)[0]);
+  assert(!/enabled/.test(settingsOnly.audit()[0][5]), 'unchanged settings were written to the audit row');
+  assert(settingsOnly.audit()[0][2] === 'admin', 'shared token actor should stay "admin"');
+  settingsOnly.callApi('save_settings', cases.save_settings(settingsOnly)[0]);
+  assert(settingsOnly.audit().length === 1, 'a save without changes wrote an audit row');
+
+  const named = makeAuditHarness();
+  const asLine = params => Object.assign({}, params, { token: '', accessToken: 'line-admin' });
+  named.callApi('add_balance', asLine(cases.add_balance(named)[0]));
+  const again = named.callApi('add_balance', asLine(cases.add_balance(named)[0]));
+  assert(again.duplicate === true && named.audit().length === 1, 'a retried add_balance was audited twice');
+  assert(named.audit()[0][1] === requestId, 'add_balance audit row lost its request id');
+  assert(named.sheets.LeaveBalances.rows[3][8] === 'สมชาย ดูแล', 'balance row did not name the actor');
+  named.callApi('approve_staff_binding', asLine(cases.approve_staff_binding(named)[0]));
+  assert(named.sheets.Staff.rows[3][15] === 'สมชาย ดูแล: ตรวจบัตรแล้ว', 'binding did not name the reviewer');
+
+  const rejected = makeAuditHarness();
+  rejected.callApi('add_holiday', { date: 'bad', name: 'x', type: 'ชดเชย' });
+  rejected.callApi('delete_holiday', { row: 3, version: 'stale' });
+  rejected.callApi('get_settings');
+  assert(rejected.audit().length === 0, 'a rejected write or a read was audited as a change');
+
+  if (failures.length) {
+    console.error('FAIL testAdminWritesAreAudited: ' + failures.join('; '));
+    process.exitCode = 1;
+  } else {
+    console.log('PASS testAdminWritesAreAudited');
+  }
+}
+
+{
+  const failures = [];
+  const assert = (cond, msg) => { if (!cond) failures.push(msg); };
+  const quiet = { log() {}, warn() {}, error() {} };
+
+  const h = makeAuditHarness();
+  h.ctx.console = quiet;
+  const guess = 'guessed-secret-value';
+  for (let i = 0; i < 60; i++) {
+    const res = h.callApi('get_settings', { token: guess });
+    assert(res.code === 'UNAUTHORIZED', 'wrong token was not rejected');
+  }
+  const rows = h.audit();
+  assert(rows.map(row => row[3]).join() === 'admin.login.failed,admin.login.alert,admin.login.alert',
+    'expected one failed row and alerts at 5 and 50; got ' + rows.map(row => row[3]));
+  assert(!JSON.stringify([rows, Array.from(h.cache)]).includes(guess), 'the attempted token was stored');
+
+  const line = makeAuditHarness();
+  line.ctx.console = quiet;
+  assert(line.callApi('admin_login', { token: '', accessToken: 'line-staff' }).code === 'UNAUTHORIZED', 'staff logged in as admin');
+  line.callApi('get_settings', { token: '', accessToken: 'line-staff' });
+  assert(line.audit().length === 1 && line.audit()[0][2] === 'U-staff', 'denied LINE account was not recorded once');
+  assert(line.callApi('admin_login', { token: '', accessToken: 'line-admin' }).actor === 'สมชาย ดูแล', 'admin login broke');
+
+  const noise = makeAuditHarness();
+  noise.ctx.console = quiet;
+  noise.callApi('get_settings', { token: '' });
+  noise.callApi('get_settings', { token: '', accessToken: 'expired' });
+  assert(noise.callApi('get_settings', { token: '', accessToken: 'line-down' }).code === 'LINE_UNAVAILABLE', 'outage code changed');
+  assert(noise.audit().length === 0, 'an expired session, blank token, or LINE outage was recorded as an attack');
+
+  const broken = makeAuditHarness();
+  broken.ctx.console = quiet;
+  vm.runInContext("CacheService.getScriptCache = () => { throw new Error('cache down'); }", broken.ctx);
+  assert(broken.callApi('get_settings', { token: guess }).code === 'UNAUTHORIZED', 'recording failure changed the auth result');
+
+  if (failures.length) {
+    console.error('FAIL testAdminLoginFailuresAreRecorded: ' + failures.join('; '));
+    process.exitCode = 1;
+  } else {
+    console.log('PASS testAdminLoginFailuresAreRecorded');
+  }
+}
+
 const logPageWindows = vm.runInContext(`({
   first: logPageWindow_(1, 15, 32),
   last: logPageWindow_(3, 15, 32),

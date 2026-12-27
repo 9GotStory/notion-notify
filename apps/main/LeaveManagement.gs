@@ -12,7 +12,9 @@ function isAdminStaffKey_(staffKey, settings) {
     .split(/[,|\n]/).map(s => s.trim().replace(/\s+/g, ' ')).filter(Boolean).includes(wanted);
 }
 
+/** ตรวจสิทธิ์ผู้ดูแล คืนผู้ทำรายการ { id: ลง AuditLog, staff: null เมื่อใช้รหัสกลางซึ่งระบุตัวคนไม่ได้ } */
 function requireMainAdminToken_(body) {
+  let deniedUserId = '';
   // ทางเลือกนอกเหนือรหัสกลาง ADMIN_TOKEN: LINE token ของผู้ได้รับสิทธิ์ใน Settings (admin_staff)
   // — ผ่าน verification เดียวกับฟอร์มลา + ต้องผูกทำเนียบแล้ว (เหมือน admin_login ของ webapp)
   const accessToken = String((body && body.accessToken) || '').trim();
@@ -20,7 +22,10 @@ function requireMainAdminToken_(body) {
     try {
       const profile = verifyLineToken_(accessToken);
       const staff = findStaffByUserId_(readStaffRoster_(), profile.userId);
-      if (staff && isAdminStaffKey_(staffKey_(staff), getSettings_())) return true;
+      if (staff && isAdminStaffKey_(staffKey_(staff), getSettings_())) {
+        return { id: profile.userId + ' (' + staffKey_(staff) + ')', staff: staff };
+      }
+      deniedUserId = profile.userId;
     } catch (err) {
       // LINE ขัดข้องชั่วคราว — อย่าตกไปชนรหัส ADMIN_TOKEN ที่ว่างเปล่า แล้วแจ้ง "รหัสไม่ถูกต้อง"
       // ผิดเรื่อง (ผู้ใช้ล็อกอินด้วย LINE อยู่ ไม่ได้พิมพ์รหัสผิด) เว้นแต่จะมีรหัสแนบมาให้ตรวจสำรอง
@@ -35,11 +40,13 @@ function requireMainAdminToken_(body) {
     throw err;
   }
   if (!secureEqual_(String((body && body.token) || ''), expected)) {
+    // ไม่ส่งรหัสมาเลยและไม่มีบัญชี LINE ที่ยืนยันแล้ว = เซสชันหมดอายุ ไม่ใช่การเดารหัส
+    if (deniedUserId || String((body && body.token) || '')) recordAdminAuthFailure_(deniedUserId);
     const err = new Error('รหัสผู้ดูแลไม่ถูกต้อง');
     err.publicCode = 'UNAUTHORIZED';
     throw err;
   }
-  return true;
+  return { id: 'admin', staff: null };
 }
 
 function pendingLeaveStatuses_() {
@@ -109,7 +116,8 @@ function validateReassignmentReason_(value) {
   return reason;
 }
 
-function reassignLeaveApprover_(body, actorLabel, actorId) {
+/** actorLabel ใช้ในข้อความ LINE ถึงผู้เกี่ยวข้อง ส่วน auditLabel (ถ้ามี) ใช้ในประวัติของใบลา */
+function reassignLeaveApprover_(body, actorLabel, actorId, auditLabel) {
   const pageId = normalizeNotionPageId_(body.pageId);
   const requestId = requireSubmissionRequestId_(body);
   const reason = validateReassignmentReason_(body.reason);
@@ -130,7 +138,7 @@ function reassignLeaveApprover_(body, actorLabel, actorId) {
     const oldIds = leave.currentApprover ? (leave.currentApprover.userIds || []).slice() : [];
     const oldNames = leave.currentApprover ? (leave.currentApprover.names || []).slice() : [];
     const stage = leave.currentApprover && leave.currentApprover.stage === 'second' ? 'second' : 'first';
-    const actionText = actorLabel + ' เปลี่ยนผู้อนุมัติจาก ' + (oldNames.join(', ') || 'ไม่ระบุ') +
+    const actionText = (auditLabel || actorLabel) + ' เปลี่ยนผู้อนุมัติจาก ' + (oldNames.join(', ') || 'ไม่ระบุ') +
       ' เป็น ' + staffDisplayName_(target) + ' — เหตุผล: ' + reason + ' ' +
       leaveMutationAuditMarker_('reassign', requestId);
     const updated = parseLeavePage_(updateLeavePage_(pageId, {
@@ -171,8 +179,9 @@ function apiReassignApprover_(body) {
 }
 
 function apiAdminReassignApprover_(body) {
-  requireMainAdminToken_(body);
-  return reassignLeaveApprover_(body, 'ผู้ดูแลระบบ', 'admin');
+  const admin = requireMainAdminToken_(body);
+  return reassignLeaveApprover_(body, 'ผู้ดูแลระบบ', admin.id,
+    admin.staff ? staffDisplayName_(admin.staff) + ' (ผู้ดูแลระบบ)' : '');
 }
 
 function queryAdministrativeLeaves_(leaveDatabaseId) {
@@ -231,7 +240,7 @@ function parseAdministrativeLeaveInput_(body, settings) {
 }
 
 function apiAdminAdjustLeave_(body) {
-  requireMainAdminToken_(body);
+  const admin = requireMainAdminToken_(body);
   const requestId = requireSubmissionRequestId_(body);
   const pageId = normalizeNotionPageId_(body.pageId);
   const settings = getSettings_();
@@ -285,12 +294,12 @@ function apiAdminAdjustLeave_(body) {
       [PROPS_LEAVE.currentApprover]: richTextValue_(''),
       [PROPS_LEAVE.workDays]: { number: workDays },
       [PROPS_LEAVE.systemNote]: richTextValue_([usedLabel].concat(warnings).filter(Boolean).join('\n')),
-      [PROPS_LEAVE.audit]: richTextValue_(appendLeaveAuditLine_(leave.audit, formatAuditLine_(null, auditLine))),
+      [PROPS_LEAVE.audit]: richTextValue_(appendLeaveAuditLine_(leave.audit, formatAuditLine_(admin.staff, auditLine))),
     };
     if (substitute) properties[PROPS_LEAVE.substitute] = richTextValue_(serializeSubstituteInfo_(substitute));
     else if ((rawPage.properties || {})[PROPS_LEAVE.substitute]) properties[PROPS_LEAVE.substitute] = richTextValue_('');
     const updated = parseLeavePage_(updateLeavePage_(pageId, properties));
-    appendAuditEvent_(requestId, 'admin', 'leave.admin-adjust', pageId, leave.status, input.resultStatus);
+    appendAuditEvent_(requestId, admin.id, 'leave.admin-adjust', pageId, leave.status, input.resultStatus);
     pushPrivateMessage_(leave.submitterUserId, {
       type: 'text',
       text: 'ℹ️ ผู้ดูแลปรับข้อมูลการลาใช้จริงแล้ว\n' + leaveSummaryText_(updated) +
@@ -326,6 +335,12 @@ function reminderMarker_(assignmentId, hours) {
 
 function pendingLeaveReminderJob() {
   const settings = getSettings_();
+  // ใช้รอบรายชั่วโมงนี้ร่วมกัน จะได้ไม่ต้องติดตั้ง trigger เพิ่ม — พังแล้วต้องไม่กระทบการเตือนใบค้าง
+  try {
+    notifyAdminLoginAlerts_(settings);
+  } catch (err) {
+    console.error('แจ้งเตือนการเข้าหน้าผู้ดูแลไม่สำเร็จ: ' + err);
+  }
   if (!isLeaveApprovalEnabled_(settings)) return;
   const dbId = String(settings.leave_database_id || '').trim();
   if (!dbId || dbId === 'your_leave_database_id') return;

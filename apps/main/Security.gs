@@ -112,3 +112,57 @@ function appendAuditEvent_(requestId, actorId, action, entityId, beforeState, af
     String(beforeState || '').substring(0, 500), String(afterState || '').substring(0, 500),
   ]);
 }
+
+// ---------- การเข้าหน้าผู้ดูแลที่ไม่ผ่าน ----------
+
+const ADMIN_LOGIN_ALERT_ACTION = 'admin.login.alert';
+const ADMIN_LOGIN_ALERT_CHECKED_PROPERTY = 'ADMIN_LOGIN_ALERT_CHECKED_AT';
+const ADMIN_LOGIN_ALERT_SCAN_ROWS = 500;
+const ADMIN_AUTH_FAILURE_WINDOW_SECONDS = 600;
+
+/**
+ * จดการเข้าหน้าผู้ดูแลที่ไม่ผ่าน — userId ว่าง = รหัสกลางผิด (ห้ามจดรหัสที่พิมพ์มา)
+ * จดเฉพาะครั้งแรกของช่วง และครั้งที่ 5, 50, 500... เพื่อไม่ให้คนเดารหัสทำให้ชีตบวม
+ * เกณฑ์ต้องตรงกับ recordAdminAuthFailure_ ใน apps/webapp/WebApp.gs
+ */
+function recordAdminAuthFailure_(userId) {
+  try {
+    const cache = CacheService.getScriptCache();
+    const key = 'adminfail_' + (userId || 'token');
+    const attempts = (Number(cache.get(key)) || 0) + 1;
+    cache.put(key, String(attempts), ADMIN_AUTH_FAILURE_WINDOW_SECONDS);
+    const alert = /^50*$/.test(String(attempts));
+    if (attempts !== 1 && !alert) return;
+    appendAuditEvent_('', userId || 'unknown', alert ? ADMIN_LOGIN_ALERT_ACTION : 'admin.login.failed', 'main', '',
+      JSON.stringify({ via: userId ? 'line' : 'token', attempts: attempts }));
+  } catch (err) {
+    console.error('จดการเข้าระบบผู้ดูแลที่ไม่ผ่านไม่สำเร็จ: ' + err); // ห้ามกระทบผลการตรวจสิทธิ์
+  }
+}
+
+/** แจ้งผู้ดูแลทาง LINE เมื่อ AuditLog มีแถว login.alert ใหม่ (จากโปรเจกต์นี้หรือ webapp) — รวมเป็นข้อความเดียวต่อรอบ */
+function notifyAdminLoginAlerts_(settings) {
+  const sheet = SpreadsheetApp.getActive().getSheetByName(AUDIT_LOG_SHEET);
+  const lastRow = sheet ? sheet.getLastRow() : 0;
+  if (lastRow < 3) return 0;
+  const props = PropertiesService.getScriptProperties();
+  const checkedAt = Number(props.getProperty(ADMIN_LOGIN_ALERT_CHECKED_PROPERTY)) || 0;
+  const firstRow = Math.max(3, lastRow - ADMIN_LOGIN_ALERT_SCAN_ROWS + 1);
+  const alertTimes = sheet.getRange(firstRow, 1, lastRow - firstRow + 1, 4).getValues()
+    .filter(row => row[3] === ADMIN_LOGIN_ALERT_ACTION)
+    .map(row => new Date(row[0]).getTime())
+    .filter(time => time > checkedAt);
+  if (!alertTimes.length) return 0;
+  props.setProperty(ADMIN_LOGIN_ALERT_CHECKED_PROPERTY, String(Math.max.apply(null, alertTimes)));
+
+  logResult_(new Date(), 'security', 'มีการเข้าหน้าผู้ดูแลไม่สำเร็จหลายครั้งติดกัน — ดูแถว ' +
+    ADMIN_LOGIN_ALERT_ACTION + ' ในชีต ' + AUDIT_LOG_SHEET);
+  const admins = readStaffRoster_()
+    .filter(staff => isApprovedStaffBinding_(staff) && isAdminStaffKey_(staffKey_(staff), settings));
+  admins.forEach(staff => pushPrivateMessage_(staff.lineUserId, {
+    type: 'text',
+    text: '🔐 มีการเข้าหน้าผู้ดูแลไม่สำเร็จหลายครั้งติดกัน\n' +
+      'ถ้าไม่ใช่ทีมงานของคุณ ให้เปลี่ยน ADMIN_TOKEN ทั้งสองโปรเจกต์ แล้วตรวจชีต ' + AUDIT_LOG_SHEET,
+  }));
+  return admins.length;
+}

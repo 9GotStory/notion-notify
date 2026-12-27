@@ -41,6 +41,8 @@ const state = {
   replies: [],
   pageReads: 0,
   audits: [],
+  auditRows: [],
+  cache: new Map(),
   logs: [],
   expectedErrors: [],
   scriptProperties: { ADMIN_TOKEN: 'admin-secret' },
@@ -115,6 +117,9 @@ const context = vm.createContext({
       };
     },
   },
+  CacheService: {
+    getScriptCache: () => ({ get: key => state.cache.get(key) || null, put: (key, value) => state.cache.set(key, value) }),
+  },
   LockService: {
     getScriptLock() { return { tryLock: () => true, releaseLock() {} }; },
     getDocumentLock() { return { tryLock: () => true, releaseLock() {} }; },
@@ -122,7 +127,13 @@ const context = vm.createContext({
   SpreadsheetApp: {
     getActive() {
       return {
-        getSheetByName() {
+        getSheetByName(name) {
+          if (name === 'AuditLog') {
+            return {
+              getLastRow: () => 2 + state.auditRows.length,
+              getRange: (row, column, count) => ({ getValues: () => state.auditRows.slice(row - 3, row - 3 + count) }),
+            };
+          }
           return {
             getRange(row, column) {
               return {
@@ -288,7 +299,7 @@ function parsed(pageId) {
   context.__pageId = pageId;
   return call('parseLeavePage_(getLeavePage_(__pageId))');
 }
-/** Button data from the cards the system really sent, newest first; a card addressed to userId wins. */
+/** Button data from the cards the system really sent, newest first; one that userId can see wins. */
 function cardData(userId, pageId, action) {
   const found = [];
   state.messages.forEach(item => {
@@ -299,7 +310,7 @@ function cardData(userId, pageId, action) {
       if (data.p === pageId && data.a === action) found.unshift({ target: item.target, data: button.action.data });
     });
   });
-  const card = found.find(item => item.target === userId) || found[0];
+  const card = found.find(item => [userId, 'group-main'].includes(item.target)) || found[0];
   if (!card) throw new Error('no approval card was delivered for ' + pageId);
   return card.data;
 }
@@ -804,6 +815,47 @@ test('pending leaves from before signing can be re-sent with a working card', ()
   assert(state.messages.length === before + pending - 1, 'resend sent an unexpected number of messages');
   postback('U-first', created.pageId, 'approve', 'evt-resent');
   assert(parsed(created.pageId).status === 'รอหัวหน้า สสอ.อนุมัติ', 're-sent card did not work');
+});
+
+test('admin leave changes name the LINE admin, and failed admin logins are recorded and alerted', () => {
+  state.settings.admin_staff = 'สำรอง พร้อมงาน';
+  const created = submit('token-other', 95, { start: '2026-10-19', end: '2026-10-19' });
+  const change = { pageId: created.pageId, targetStaffKey: 'ชาญ ชำนาญ', reason: 'ผู้อนุมัติไม่อยู่', requestId: requestId(96) };
+  const reassigned = api(Object.assign({ apiAction: 'adminReassignApprover', accessToken: 'token-backup' }, change));
+  const audit = state.audits.filter(item => item.action === 'leave.reassign').pop();
+  assert(reassigned.ok && /U-backup/.test(audit.actor) && /สำรอง พร้อมงาน/.test(audit.actor), 'audit log did not name the admin');
+  assert(/สำรอง พร้อมงาน \(ผู้ดูแลระบบ\) เปลี่ยนผู้อนุมัติ/.test(parsed(created.pageId).audit), 'leave audit did not name the admin');
+  assert(!state.messages.slice(-4).some(item => /สำรอง พร้อมงาน/.test(item.message.text || '')), 'admin name leaked into LINE messages');
+
+  ['evt-admin-named-1', 'evt-admin-named-2'].forEach(eventId => {
+    const current = parsed(created.pageId).currentApprover;
+    if (current) postback(current.userIds[0], created.pageId, 'approve', eventId);
+  });
+  const adjusted = api({ apiAction: 'adminAdjustLeave', accessToken: 'token-backup', pageId: created.pageId,
+    requestId: requestId(97), resultStatus: 'ยกเลิก', leaveType: 'ลากิจ', start: '2026-10-19', end: '2026-10-19',
+    period: 'เต็มวัน', reason: 'ไม่ได้ลา', adjustmentReason: 'มาปฏิบัติงานตามปกติ' });
+  assert(adjusted.ok, 'adjustment failed: ' + adjusted.error);
+  assert(/U-backup/.test(state.audits.filter(item => item.action === 'leave.admin-adjust').pop().actor), 'adjust audit has no actor');
+  assert(/สำรอง พร้อมงาน.*ผู้ดูแลปรับผล/.test(parsed(created.pageId).audit), 'adjusted leave did not name the admin');
+
+  const count = state.audits.length;
+  for (let i = 0; i < 6; i++) assert(!api({ apiAction: 'adminLeaveList', token: 'wrong-guess' }).ok, 'bad token accepted');
+  api({ apiAction: 'adminLeaveList', token: '' });
+  const recorded = state.audits.slice(count).map(item => item.action);
+  assert(recorded.filter(action => action === 'admin.login.alert').length === 1 && recorded.length <= 2,
+    'unexpected login failure rows ' + recorded);
+  assert(!JSON.stringify(state.audits).includes('wrong-guess'), 'attempted token was stored');
+
+  state.auditRows = [
+    [new NativeDate(FIXED_NOW), '', 'admin', 'admin.save_settings', 'Settings', '', ''],
+    [new NativeDate(FIXED_NOW), '', 'unknown', 'admin.login.alert', 'main', '', '{"attempts":5}'],
+  ];
+  const alerts = () => state.messages.filter(item => /หน้าผู้ดูแลไม่สำเร็จ/.test(item.message.text || ''));
+  call('pendingLeaveReminderJob()');
+  assert(alerts().length === 1 && alerts()[0].target === 'U-backup', 'admin was not alerted');
+  call('pendingLeaveReminderJob()');
+  assert(alerts().length === 1, 'the same alert was sent twice');
+  state.settings.admin_staff = '';
 });
 
 console.log('Synthetic leave E2E: ' + passed + ' passed, ' + failed + ' failed');
